@@ -18,7 +18,7 @@ from ocf_data_sampler.load.satellite import open_sat_data
 from ocf_data_sampler.select import fill_time_periods, find_contiguous_t0_periods
 from ocf_data_sampler.torch_datasets.utils import find_valid_time_periods
 from omegaconf import OmegaConf
-from pvnet.datamodule import PVNetDataModule
+from pvnet.datamodule import PVNetDataModule, collate_fn
 from pvnet.utils import validate_batch_against_config
 
 
@@ -182,7 +182,33 @@ def main() -> None:
     print("Satellite batch:", tuple(batch["satellite_actual"].shape), flush=True)
     print("UKV batch:", tuple(batch["nwp"]["ukv"]["nwp"].shape), flush=True)
     print("Generation batch:", tuple(batch["generation"].shape), flush=True)
-    print("Multimodal batch validation passed; starting the three-epoch CPU smoke test.", flush=True)
+    print("Multimodal training batch validation passed.", flush=True)
+
+    # PVNet's validation-start hook collates two groups of up to 16 samples for
+    # forecast plots, even when logging is disabled. Preflight those exact
+    # groups so any irregular source shape is reported with its sample t0.
+    for plot_group in range(2):
+        start = plot_group * 16
+        stop = min(start + 16, len(datamodule.val_dataset))
+        samples = [datamodule.val_dataset[index] for index in range(start, stop)]
+        print(f"Validation plot group {plot_group + 1} sample shapes:", flush=True)
+        for offset, sample in enumerate(samples, start=start):
+            t0 = pd.to_datetime(sample["t0"], unit="s")
+            nwp_shape = tuple(sample["nwp"]["ukv"]["nwp"].shape)
+            sat_shape = tuple(sample["satellite_actual"].shape)
+            generation_shape = tuple(sample["generation"].shape)
+            print(
+                f"  index={offset}, t0={t0}, UKV={nwp_shape}, "
+                f"satellite={sat_shape}, generation={generation_shape}",
+                flush=True,
+            )
+        try:
+            collate_fn(samples)
+        except ValueError as exc:
+            raise ValueError(
+                f"Validation plot group {plot_group + 1} cannot be collated; see per-sample shapes above."
+            ) from exc
+    print("Validation plot groups collate; starting the three-epoch CPU smoke test.", flush=True)
 
     torch.set_num_threads(min(2, os.cpu_count() or 1))
     metric_history = MetricHistory()
