@@ -16,6 +16,7 @@ from hydra.utils import instantiate
 from lightning.pytorch import Callback, Trainer
 from ocf_data_sampler.load.satellite import open_sat_data
 from ocf_data_sampler.select import fill_time_periods, find_contiguous_t0_periods
+from ocf_data_sampler.torch_datasets.utils import find_valid_time_periods
 from omegaconf import OmegaConf
 from pvnet.datamodule import PVNetDataModule
 from pvnet.utils import validate_batch_against_config
@@ -126,17 +127,50 @@ def main() -> None:
     datamodule.setup("fit")
     train_count = len(datamodule.train_dataset)
     val_count = len(datamodule.val_dataset)
+    actual_train_t0s = pd.DatetimeIndex(datamodule.train_dataset.valid_t0_times)
+    actual_val_t0s = pd.DatetimeIndex(datamodule.val_dataset.dataset.valid_t0_times)
+    missing_train_t0s = train_t0s.difference(actual_train_t0s)
+    missing_val_t0s = validation_t0s.difference(actual_val_t0s)
+    source_missing_t0s = {}
+    requested_t0s = train_t0s.append(validation_t0s)
+    for source in ("sat", "nwp", "generation"):
+        source_periods = find_valid_time_periods(
+            {source: datamodule.train_dataset.datasets_dict[source]},
+            datamodule.train_dataset.config,
+        )
+        source_t0s = pd.DatetimeIndex(fill_time_periods(source_periods, freq=SAMPLE_INTERVAL))
+        source_missing_t0s[source] = requested_t0s.difference(source_t0s)
     print(f"Satellite archive scans: {len(available_times)}; required scans: 2017; gaps preserved: 8", flush=True)
     print(f"Dropped incomplete satellite sample starts: {len(dropped_t0s)}", flush=True)
     print(f"Purged training starts for 180-minute forecast embargo: {len(purged_t0s)}", flush=True)
-    print(f"PVNetDataset counts: {train_count} train; {val_count} validation", flush=True)
+    print(
+        f"Satellite-only planned starts: {len(train_t0s)} train; {len(validation_t0s)} validation",
+        flush=True,
+    )
+    print(f"PVNetDataset counts after all-input coverage checks: {train_count} train; {val_count} validation", flush=True)
+    for source, unavailable in source_missing_t0s.items():
+        print(f"Starts individually unavailable from {source}: {len(unavailable)}", flush=True)
+        if len(unavailable):
+            print(f"  {source} unavailable t0s:", unavailable.tolist(), flush=True)
+    print(f"Additional train starts unavailable in the full sampler: {len(missing_train_t0s)}", flush=True)
+    if len(missing_train_t0s):
+        print("Additional missing train t0s:", missing_train_t0s.tolist(), flush=True)
+    print(f"Additional validation starts unavailable in the full sampler: {len(missing_val_t0s)}", flush=True)
+    if len(missing_val_t0s):
+        print("Additional missing validation t0s:", missing_val_t0s.tolist(), flush=True)
     print(f"Train t0 range: {train_t0s[0]} to {train_t0s[-1]}", flush=True)
     print(f"Validation t0 range: {validation_t0s[0]} to {validation_t0s[-1]}", flush=True)
     print(f"Last train target: {train_t0s[-1] + FORECAST_EMBARGO}; first validation t0: {validation_t0s[0]}", flush=True)
-    if (train_count, val_count) != (len(train_t0s), len(validation_t0s)):
+    if not actual_train_t0s.isin(train_t0s).all() or not actual_val_t0s.isin(validation_t0s).all():
+        raise ValueError("The full sampler returned t0s outside their planned chronological split.")
+    if not len(actual_train_t0s) or not len(actual_val_t0s):
+        raise ValueError("The full sampler has an empty train or validation split.")
+    if actual_train_t0s[-1] + FORECAST_EMBARGO >= actual_val_t0s[0]:
+        raise ValueError("The full sampler's last train forecast overlaps its first validation origin.")
+    if train_count != len(actual_train_t0s) or val_count != len(actual_val_t0s):
         raise ValueError(
-            f"Sampler counts {(train_count, val_count)} differ from planned split "
-            f"{(len(train_t0s), len(validation_t0s))}."
+            f"Dataset length disagrees with its valid_t0_times: lengths={(train_count, val_count)}, "
+            f"timestamp counts={(len(actual_train_t0s), len(actual_val_t0s))}."
         )
 
     with MODEL_CONFIG_PATH.open() as stream:
@@ -175,6 +209,14 @@ def main() -> None:
         "optimizer_steps": trainer.global_step,
         "train_samples": train_count,
         "validation_samples": val_count,
+        "additional_train_t0s_unavailable": len(missing_train_t0s),
+        "additional_validation_t0s_unavailable": len(missing_val_t0s),
+        "additional_train_t0s_unavailable_times": [str(t) for t in missing_train_t0s],
+        "additional_validation_t0s_unavailable_times": [str(t) for t in missing_val_t0s],
+        "starts_individually_unavailable_by_source": {
+            source: [str(t) for t in times]
+            for source, times in source_missing_t0s.items()
+        },
         "satellite_missing_scans": 8,
         "purged_train_origins": len(purged_t0s),
         "epoch_metrics": metric_history.rows,
