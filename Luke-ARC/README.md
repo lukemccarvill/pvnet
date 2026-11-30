@@ -137,7 +137,7 @@ Expect 34 batch checkpoints and a final log line reporting a validated `(2009, 1
 
 ## Validate the week inputs and run the training smoke test on HTC
 
-`run_2020_week_smoke.py` reproduces notebook sections 9 and 10 without depending on notebook kernel state. It verifies the final satellite, UKV, and PV_Live stores; recomputes OCF's satellite-continuity sample starts and the 80/20 chronological split; purges train origins whose 3-hour target reaches the validation boundary; configures `PVNetDataModule`; checks a real multimodal batch against the model config; and runs three CPU epochs. It requires the audited counts (259 train, 66 validation, 8 satellite-gap starts dropped, 6 starts purged) and writes a timestamped metrics JSON under `public_bucket_diagnostic/`. It saves no model checkpoint. This is a pipeline smoke test, not a forecast-skill evaluation.
+`run_2020_week_smoke.py` reproduces notebook sections 9 and 10 without depending on notebook kernel state. It verifies the final satellite, UKV, and PV_Live stores; recomputes OCF's satellite-continuity sample starts and the 80/20 chronological split; purges train origins whose 3-hour target reaches the validation boundary; configures `PVNetDataModule`; checks a real multimodal batch against the model config; and runs three CPU epochs. It requires the audited counts (259 train, 66 validation, 5 sample starts dropped because of the 8 missing satellite scans, and 6 starts purged) and writes a timestamped metrics JSON under `public_bucket_diagnostic/`. It saves no model checkpoint. This is a pipeline smoke test, not a forecast-skill evaluation.
 
 Submit this after the satellite staging job succeeds, from the HTC login node:
 

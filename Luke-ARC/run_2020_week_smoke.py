@@ -86,7 +86,8 @@ def main() -> None:
     if not len(train_t0s) or train_t0s[-1] + FORECAST_EMBARGO >= validation_t0s[0]:
         raise ValueError("Training forecast horizon overlaps the validation period.")
 
-    expected_split = (259, 66, 8, 6)
+    # The archive has 8 missing scans, but those affect only 5 half-hour t0s.
+    expected_split = (259, 66, 5, 6)
     observed_split = (len(train_t0s), len(validation_t0s), len(dropped_t0s), len(purged_t0s))
     if observed_split != expected_split:
         raise ValueError(f"Coverage/split differs from audited result: got {observed_split}, expected {expected_split}.")
