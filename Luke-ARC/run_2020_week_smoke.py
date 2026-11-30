@@ -11,6 +11,7 @@ import numpy as np
 import ocf_blosc2
 import pandas as pd
 import torch
+import xarray as xr
 import yaml
 from hydra.utils import instantiate
 from lightning.pytorch import Callback, Trainer
@@ -202,6 +203,42 @@ def main() -> None:
                 f"satellite={sat_shape}, generation={generation_shape}",
                 flush=True,
             )
+            if nwp_shape[0] != lightning_model.model.nwp_encoders_dict["ukv"].sequence_length:
+                t0_utc = t0.tz_localize("UTC") if t0.tzinfo is None else t0.tz_convert("UTC")
+                nwp_cfg = data_config["input_data"]["nwp"]["ukv"]
+                interval_minutes = int(nwp_cfg["time_resolution_minutes"])
+                interval_start = pd.Timedelta(minutes=int(nwp_cfg["interval_start_minutes"]))
+                interval_end = pd.Timedelta(minutes=int(nwp_cfg["interval_end_minutes"]))
+                target_times = pd.date_range(
+                    (t0 + interval_start).ceil(f"{interval_minutes}min"),
+                    (t0 + interval_end).ceil(f"{interval_minutes}min"),
+                    freq=f"{interval_minutes}min",
+                )
+                dropout_minutes = min(map(int, nwp_cfg["dropout_timedeltas_minutes"]))
+                ukv_ds = xr.open_zarr(ukv_store, consolidated=True, chunks=None)
+                try:
+                    init_times = pd.DatetimeIndex(ukv_ds["init_time"].values).tz_localize("UTC")
+                    available_at = t0_utc + pd.Timedelta(minutes=dropout_minutes)
+                    eligible_inits = init_times[init_times <= available_at]
+                    if len(eligible_inits):
+                        selected_init = eligible_inits[-1]
+                        required_steps = target_times.tz_localize("UTC") - selected_init
+                        selected_cycle = ukv_ds["UKV"].sel(
+                            init_time=selected_init.tz_localize(None).to_datetime64(), variable="t"
+                        ).isel(x=12, y=12)
+                        finite_steps = pd.to_timedelta(
+                            ukv_ds["step"].values[np.isfinite(selected_cycle.values)]
+                        )
+                        print(
+                            f"    NWP detail: selected init={selected_init}; "
+                            f"target_times={list(target_times)}; required_steps={list(required_steps)}; "
+                            f"finite_steps_at_crop_center={list(finite_steps)}",
+                            flush=True,
+                        )
+                    else:
+                        print(f"    NWP detail: no UKV init available by {available_at}", flush=True)
+                finally:
+                    ukv_ds.close()
         try:
             collate_fn(samples)
         except ValueError as exc:
