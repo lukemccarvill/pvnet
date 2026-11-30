@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,6 +48,14 @@ class MetricHistory(Callback):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--diagnose-only",
+        action="store_true",
+        help="Build and inspect the sampler datasets, then exit before model training.",
+    )
+    args = parser.parse_args()
+
     data_root_text = os.environ.get("PVNET_DATA_ROOT", "").strip()
     if not data_root_text:
         raise RuntimeError("Set PVNET_DATA_ROOT to the persistent ARC data directory before submission.")
@@ -246,6 +255,10 @@ def main() -> None:
                 f"Validation plot group {plot_group + 1} cannot be collated; see per-sample shapes above."
             ) from exc
     print("Validation plot groups collate; starting the three-epoch CPU smoke test.", flush=True)
+
+    if args.diagnose_only:
+        print("Diagnostic-only run complete; training was not started.", flush=True)
+        return
 
     torch.set_num_threads(min(2, os.cpu_count() or 1))
     metric_history = MetricHistory()

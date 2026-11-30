@@ -28,4 +28,8 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" "$REPO_ROOT/Luke-ARC/run_2020_week_smoke.py"
+RUN_ARGS=()
+if [[ "${PVNET_DIAGNOSE_ONLY:-0}" == "1" ]]; then
+    RUN_ARGS+=(--diagnose-only)
+fi
+"${PVNET_VENV}/bin/python" "$REPO_ROOT/Luke-ARC/run_2020_week_smoke.py" "${RUN_ARGS[@]}"
