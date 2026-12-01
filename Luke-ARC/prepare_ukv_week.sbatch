@@ -32,4 +32,4 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" "$REPO_ROOT/Luke-ARC/prepare_ukv_week.py"
+"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/prepare_ukv_week.py"

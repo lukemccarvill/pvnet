@@ -70,6 +70,11 @@ def download_file(url: str, destination: Path, token: str, max_attempts: int = 1
             headers["Range"] = f"bytes={offset}-"
         try:
             should_retry = False
+            print(
+                f"  Download attempt {attempt}/{max_attempts}: {destination.name}; "
+                f"resume offset {offset / 1e6:.1f} MB",
+                flush=True,
+            )
             with requests.get(url, headers=headers, stream=True, timeout=(30, 180)) as response:
                 if response.status_code == 429 or 500 <= response.status_code < 600:
                     if attempt == max_attempts:
@@ -95,10 +100,35 @@ def download_file(url: str, destination: Path, token: str, max_attempts: int = 1
                         else int(response.headers["Content-Length"]) + offset
                         if response.headers.get("Content-Length") else None
                     )
+                    started_at = time.monotonic()
+                    last_report_at = started_at
+                    last_report_size = offset
+                    bytes_written = offset
+                    progress_interval_bytes = 50 * 1024 * 1024
                     with partial.open("ab" if append else "wb") as output:
                         for chunk in response.iter_content(chunk_size=8 * 1024 * 1024):
                             if chunk:
                                 output.write(chunk)
+                                bytes_written += len(chunk)
+                                now = time.monotonic()
+                                if (
+                                    bytes_written - last_report_size >= progress_interval_bytes
+                                    or now - last_report_at >= 15
+                                ):
+                                    elapsed = max(now - started_at, 1e-6)
+                                    rate_mbps = (bytes_written - offset) / 1e6 / elapsed
+                                    total_text = (
+                                        f"/{expected_total / 1e6:.1f} MB"
+                                        if expected_total is not None else ""
+                                    )
+                                    print(
+                                        f"  Download progress {destination.name}: "
+                                        f"{bytes_written / 1e6:.1f}{total_text} MB "
+                                        f"({rate_mbps:.1f} MB/s)",
+                                        flush=True,
+                                    )
+                                    last_report_at = now
+                                    last_report_size = bytes_written
                     actual_size = partial.stat().st_size
                     if expected_total is not None and actual_size != expected_total:
                         raise IOError(
