@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,6 +56,8 @@ def main() -> None:
         help="Build and inspect the sampler datasets, then exit before model training.",
     )
     args = parser.parse_args()
+    if args.diagnose_only:
+        print("Diagnostic-only mode: inspect individual samples; do not collate or train.", flush=True)
 
     data_root_text = os.environ.get("PVNET_DATA_ROOT", "").strip()
     if not data_root_text:
@@ -185,6 +188,68 @@ def main() -> None:
 
     with MODEL_CONFIG_PATH.open() as stream:
         model_config = OmegaConf.create(yaml.safe_load(stream))
+    ukv_model_cfg = model_config.model
+    expected_nwp_length = (
+        int(ukv_model_cfg.nwp_history_minutes.ukv)
+        + int(ukv_model_cfg.nwp_forecast_minutes.ukv)
+    ) // int(ukv_model_cfg.nwp_interval_minutes.ukv) + 1
+
+    if args.diagnose_only:
+        mismatches = []
+        for split_name, dataset in (("train", datamodule.train_dataset), ("validation", datamodule.val_dataset)):
+            lengths = Counter()
+            for index in range(len(dataset)):
+                sample = dataset[index]
+                sample_t0 = pd.to_datetime(sample["t0"], unit="s")
+                sequence_length = int(sample["nwp"]["ukv"]["nwp"].shape[0])
+                lengths[sequence_length] += 1
+                if sequence_length != expected_nwp_length:
+                    mismatches.append((split_name, index, sample_t0, sequence_length))
+            print(f"{split_name} UKV sequence-length counts: {dict(sorted(lengths.items()))}", flush=True)
+        print(f"Expected UKV sequence length: {expected_nwp_length}", flush=True)
+        print(f"Samples with an unexpected UKV sequence length: {len(mismatches)}", flush=True)
+
+        if mismatches:
+            nwp_cfg = data_config["input_data"]["nwp"]["ukv"]
+            interval_minutes = int(nwp_cfg["time_resolution_minutes"])
+            interval_start = pd.Timedelta(minutes=int(nwp_cfg["interval_start_minutes"]))
+            interval_end = pd.Timedelta(minutes=int(nwp_cfg["interval_end_minutes"]))
+            dropout_minutes = min(map(int, nwp_cfg["dropout_timedeltas_minutes"]))
+            print("Unexpected UKV samples (split, index, t0, length):", flush=True)
+            for row in mismatches:
+                print(f"  {row}", flush=True)
+
+            with xr.open_zarr(ukv_store, consolidated=True, chunks=None) as ukv_ds:
+                init_times = pd.DatetimeIndex(ukv_ds["init_time"].values).tz_localize("UTC")
+                for split_name, index, sample_t0, _ in mismatches:
+                    t0_utc = sample_t0.tz_localize("UTC") if sample_t0.tzinfo is None else sample_t0.tz_convert("UTC")
+                    target_times = pd.date_range(
+                        (sample_t0 + interval_start).ceil(f"{interval_minutes}min"),
+                        (sample_t0 + interval_end).ceil(f"{interval_minutes}min"),
+                        freq=f"{interval_minutes}min",
+                    )
+                    available_at = t0_utc + pd.Timedelta(minutes=dropout_minutes)
+                    eligible_inits = init_times[init_times <= available_at]
+                    print(f"  {split_name}[{index}] NWP detail:", flush=True)
+                    if not len(eligible_inits):
+                        print(f"    no UKV init available by {available_at}", flush=True)
+                        continue
+                    selected_init = eligible_inits[-1]
+                    required_steps = target_times.tz_localize("UTC") - selected_init
+                    selected_cycle = ukv_ds["UKV"].sel(
+                        init_time=selected_init.tz_localize(None).to_datetime64(), variable="t"
+                    ).isel(x=12, y=12)
+                    finite_steps = pd.to_timedelta(
+                        ukv_ds["step"].values[np.isfinite(selected_cycle.values)]
+                    )
+                    print(
+                        f"    selected init={selected_init}; required steps={list(required_steps)}; "
+                        f"finite steps at crop centre={list(finite_steps)}",
+                        flush=True,
+                    )
+        print("Diagnostic-only run complete; training was not started.", flush=True)
+        return
+
     model_config.model.location_id_mapping = {GSP_ID: 0}
     lightning_model = instantiate(model_config)
     batch = next(iter(datamodule.train_dataloader()))
@@ -212,42 +277,6 @@ def main() -> None:
                 f"satellite={sat_shape}, generation={generation_shape}",
                 flush=True,
             )
-            if nwp_shape[0] != lightning_model.model.nwp_encoders_dict["ukv"].sequence_length:
-                t0_utc = t0.tz_localize("UTC") if t0.tzinfo is None else t0.tz_convert("UTC")
-                nwp_cfg = data_config["input_data"]["nwp"]["ukv"]
-                interval_minutes = int(nwp_cfg["time_resolution_minutes"])
-                interval_start = pd.Timedelta(minutes=int(nwp_cfg["interval_start_minutes"]))
-                interval_end = pd.Timedelta(minutes=int(nwp_cfg["interval_end_minutes"]))
-                target_times = pd.date_range(
-                    (t0 + interval_start).ceil(f"{interval_minutes}min"),
-                    (t0 + interval_end).ceil(f"{interval_minutes}min"),
-                    freq=f"{interval_minutes}min",
-                )
-                dropout_minutes = min(map(int, nwp_cfg["dropout_timedeltas_minutes"]))
-                ukv_ds = xr.open_zarr(ukv_store, consolidated=True, chunks=None)
-                try:
-                    init_times = pd.DatetimeIndex(ukv_ds["init_time"].values).tz_localize("UTC")
-                    available_at = t0_utc + pd.Timedelta(minutes=dropout_minutes)
-                    eligible_inits = init_times[init_times <= available_at]
-                    if len(eligible_inits):
-                        selected_init = eligible_inits[-1]
-                        required_steps = target_times.tz_localize("UTC") - selected_init
-                        selected_cycle = ukv_ds["UKV"].sel(
-                            init_time=selected_init.tz_localize(None).to_datetime64(), variable="t"
-                        ).isel(x=12, y=12)
-                        finite_steps = pd.to_timedelta(
-                            ukv_ds["step"].values[np.isfinite(selected_cycle.values)]
-                        )
-                        print(
-                            f"    NWP detail: selected init={selected_init}; "
-                            f"target_times={list(target_times)}; required_steps={list(required_steps)}; "
-                            f"finite_steps_at_crop_center={list(finite_steps)}",
-                            flush=True,
-                        )
-                    else:
-                        print(f"    NWP detail: no UKV init available by {available_at}", flush=True)
-                finally:
-                    ukv_ds.close()
         try:
             collate_fn(samples)
         except ValueError as exc:
