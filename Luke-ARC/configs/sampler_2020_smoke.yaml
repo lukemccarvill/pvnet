@@ -130,9 +130,9 @@ input_data:
       # e.g. gs://solar-pv-nowcasting-data/NWP/UK_Met_Office/UKV_intermediate_version_7.zarr
       # n.b. It is not necessary to use multiple or any NWP data. These entries can be removed
       zarr_path: PLACEHOLDER.zarr
-      interval_start_minutes: -60
+      interval_start_minutes: -120
       # Specified for intraday currently
-      interval_end_minutes: 480
+      interval_end_minutes: 120
       time_resolution_minutes: 60
       channels:
         - t # 2-metre temperature

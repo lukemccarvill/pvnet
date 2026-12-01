@@ -1,7 +1,7 @@
 """Download, crop, and assemble the June 2020 GSP 199 UKV week on HTC.
 
 The job is restartable at cycle boundaries. Completed per-cycle crops are kept
-under ``$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_cycles``;
+under ``$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_h120_f120_cycles``;
 raw GRIBs are deleted only after their crop has been saved successfully.
 """
 
@@ -165,8 +165,8 @@ def main() -> None:
     diagnostic_dir = data_root / "public_bucket_diagnostic"
     pilot_dir = diagnostic_dir / "ukv_20200621_06"
     raw_dir = diagnostic_dir / "ukv_20200621_28_raw"
-    crop_dir = diagnostic_dir / "ukv_gsp199_20200621_week_cycles"
-    zarr_path = diagnostic_dir / "ukv_gsp199_20200621_week_sampler.zarr"
+    crop_dir = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_cycles"
+    zarr_path = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_sampler.zarr"
     for path in (raw_dir, crop_dir):
         path.mkdir(parents=True, exist_ok=True)
     if zarr_path.exists():
@@ -177,10 +177,22 @@ def main() -> None:
     if len(sample_t0s) != 336:
         raise ValueError(f"Expected 336 half-hour sample times; found {len(sample_t0s)}")
     nwp_step_minutes = int(ukv_cfg["time_resolution_minutes"])
+    history_minutes = int(model_cfg["nwp_history_minutes"]["ukv"])
+    forecast_minutes = int(model_cfg["nwp_forecast_minutes"]["ukv"])
+    ukv_cfg["interval_start_minutes"] = -history_minutes
+    ukv_cfg["interval_end_minutes"] = forecast_minutes
     nwp_length = (
-        int(model_cfg["nwp_history_minutes"]["ukv"])
-        + int(model_cfg["nwp_forecast_minutes"]["ukv"])
+        history_minutes + forecast_minutes
     ) // nwp_step_minutes + 1
+    expected_interval_length = (
+        ukv_cfg["interval_end_minutes"] - ukv_cfg["interval_start_minutes"]
+    ) // nwp_step_minutes + 1
+    if expected_interval_length != nwp_length:
+        raise ValueError(
+            f"UKV input window contains {expected_interval_length} times from config, "
+            f"but the model expects {nwp_length} ({history_minutes} min history + "
+            f"{forecast_minutes} min forecast at {nwp_step_minutes}-minute resolution)."
+        )
     dropout_minutes = min(map(int, ukv_cfg["dropout_timedeltas_minutes"]))
     available_at_t0 = sample_t0s + pd.Timedelta(minutes=dropout_minutes)
     required_inits = pd.DatetimeIndex(
@@ -212,6 +224,12 @@ def main() -> None:
         raise ValueError("Expected 2 km UKV grid spacing.")
 
     print(f"Week: {WEEK_START} to {WEEK_END} UTC (end exclusive)", flush=True)
+    print(
+        f"UKV model input window: {ukv_cfg['interval_start_minutes']} to "
+        f"+{ukv_cfg['interval_end_minutes']} minutes; {nwp_length} steps at "
+        f"{nwp_step_minutes}-minute resolution",
+        flush=True,
+    )
     print(f"UKV cycles: {len(required_inits)}; GRIBs: {len(required_inits) * len(WHOLESALES)}", flush=True)
     print(f"Raw GRIB directory: {raw_dir}", flush=True)
     print(f"Per-cycle crop directory: {crop_dir}", flush=True)
@@ -251,7 +269,14 @@ def main() -> None:
         target_times = set()
         for t0 in assigned:
             start = (t0 + pd.Timedelta(minutes=ukv_cfg["interval_start_minutes"])).ceil(f"{nwp_step_minutes}min")
-            target_times.update(pd.date_range(start, start + (nwp_length - 1) * pd.Timedelta(minutes=nwp_step_minutes), freq=f"{nwp_step_minutes}min"))
+            end = (t0 + pd.Timedelta(minutes=ukv_cfg["interval_end_minutes"])).ceil(f"{nwp_step_minutes}min")
+            times_for_t0 = pd.date_range(start, end, freq=f"{nwp_step_minutes}min")
+            if len(times_for_t0) != nwp_length:
+                raise ValueError(
+                    f"Expected {nwp_length} UKV valid times for t0={t0}, got {len(times_for_t0)}: "
+                    f"{times_for_t0[0]} to {times_for_t0[-1]}"
+                )
+            target_times.update(times_for_t0)
         target_times = pd.DatetimeIndex(sorted(target_times))
         steps = np.asarray([(valid_time - init_time).to_timedelta64() for valid_time in target_times])
         if np.any(steps < np.timedelta64(0, "h")) or np.any(steps > np.timedelta64(36, "h")):

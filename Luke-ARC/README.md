@@ -71,13 +71,13 @@ The first one-week data-preparation run may take longer than an interactive allo
 
 ## Prepare the June 2020 UKV week on HTC
 
-`prepare_ukv_week.py` is the batch version of the notebook's UKV week-download/crop cell. It reads the checked-in sampler/model configs and the verified pilot GRIB, downloads the 56 required forecast cycles (Wholesale 1 and 2; 112 GRIBs total), crops all 17 channels to the GSP 199 24×24 grid, and writes the sampler Zarr to:
+`prepare_ukv_week.py` is the batch version of the notebook's UKV week-download/crop cell. It derives the UKV time window from the model config (currently 120 minutes of history plus 120 minutes of forecast), downloads the 56 required forecast cycles (Wholesale 1 and 2; 112 GRIBs total), crops all 17 channels to the GSP 199 24×24 grid, and writes a separately named, aligned sampler Zarr to:
 
 ```text
-$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_sampler.zarr
+$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_h120_f120_sampler.zarr
 ```
 
-It checkpoints each cycle as a compressed NetCDF crop, resumes from those crops and `.part` downloads after interruption, and deletes each raw GRIB only after its crop succeeds. The estimated source transfer is about 28 GB. The job uses HTC's `medium` partition for up to 24 hours and needs no GPU. A rerun after interruption reuses completed cycle crops and removes an incomplete temporary Zarr before rebuilding it from the crops. The script refuses to overwrite an existing final Zarr.
+It checkpoints each cycle as a compressed NetCDF crop under the matching `_h120_f120_cycles` directory, resumes from those crops and `.part` downloads after interruption, and deletes each raw GRIB only after its crop succeeds. The estimated source transfer is about 28 GB. The job uses HTC's `medium` partition for up to 24 hours and needs no GPU. A rerun after interruption reuses only these correctly aligned cycle crops and removes an incomplete temporary Zarr before rebuilding it. The script refuses to overwrite an existing final Zarr. The existing HTC store named `ukv_gsp199_20200621_week_sampler.zarr` was cropped from the wrong one-hour-offset window; do not use that HTC copy. The separately checked Mac store with that legacy filename is valid and can be selected explicitly with `PVNET_UKV_WEEK_STORE` for local runs.
 
 From the repository root on an HTC login node, load the same Python module used for the environment and set persistent paths. Pass the CEDA token through the environment without placing it in shell history or a script:
 
@@ -138,6 +138,12 @@ Expect 34 batch checkpoints and a final log line reporting a validated `(2009, 1
 ## Validate the week inputs and run the training smoke test on HTC
 
 `run_2020_week_smoke.py` reproduces notebook sections 9 and 10 without depending on notebook kernel state. It verifies the final satellite, UKV, and PV_Live stores; recomputes OCF's satellite-continuity sample starts and the 80/20 chronological split; purges train origins whose 3-hour target reaches the validation boundary; configures `PVNetDataModule`; checks a real multimodal batch against the model config; and runs three CPU epochs. Its satellite-only split audit expects 259 train and 66 validation origins, with 5 starts dropped because of the 8 missing satellite scans and 6 starts purged at the forecast boundary. The full sampler may then exclude additional origins if any other input is unavailable; it reports these timestamps by source and proceeds with the remaining samples as long as the split stays chronological and nonempty. A timestamped metrics JSON is written under `public_bucket_diagnostic/`. No model checkpoint is saved. This is a pipeline smoke test, not a forecast-skill evaluation.
+
+The runner uses the corrected `_h120_f120` UKV store by default. To use the already-built Mac store for a local repeat, set `PVNET_UKV_WEEK_STORE` to its full path; that local store has already been checked to provide five UKV steps for every sample, for example:
+
+```bash
+export PVNET_UKV_WEEK_STORE="$PWD/Luke/data/to_gitignore/public_bucket_diagnostic/ukv_gsp199_20200621_week_sampler.zarr"
+```
 
 Submit this after the satellite staging job succeeds, from the HTC login node:
 

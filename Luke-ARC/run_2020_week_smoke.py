@@ -64,7 +64,8 @@ def main() -> None:
         raise RuntimeError("Set PVNET_DATA_ROOT to the persistent ARC data directory before submission.")
     diagnostic_dir = Path(data_root_text).expanduser() / "public_bucket_diagnostic"
     satellite_store = diagnostic_dir / "satellite_gsp199_20200621_week_public_sampler.zarr"
-    ukv_store = diagnostic_dir / "ukv_gsp199_20200621_week_sampler.zarr"
+    default_ukv_store = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_sampler.zarr"
+    ukv_store = Path(os.environ.get("PVNET_UKV_WEEK_STORE", str(default_ukv_store))).expanduser()
     pvlive_store = diagnostic_dir / "pvlive_gsp199_20200621_week_sampler_backup_checked.zarr"
     required_stores = (satellite_store, ukv_store, pvlive_store)
     missing = [str(path) for path in required_stores if not path.exists()]
