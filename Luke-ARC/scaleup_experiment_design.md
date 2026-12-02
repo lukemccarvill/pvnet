@@ -1,0 +1,160 @@
+# PVNet scale-up experiment design
+
+**Status:** agreed pilot settings; first 8-hour coverage workflow prepared  
+**Updated:** 2 December 2026
+
+This document records the run assumptions, how they compare with the repository
+reference and the completed plumbing smoke test, and the remaining decisions
+for the later 2020–2021 experiment.
+
+## Research objective
+
+Compare a satellite + NWP PVNet baseline against the same model augmented with
+sparse irradiance measurements. Keep dates, GSPs, targets, splits, model size,
+training procedure, and evaluation identical between paired runs; the sensor
+input should be the intended experimental difference.
+
+The first one-month run is a data and compute pilot, not a robust estimate of
+forecast skill.
+
+## Agreed choices
+
+- NWP source: **UKV only**; no ECMWF IFS for this run.
+- Data period: ultimately 2020–2021; begin with **June 2020**.
+- GSP selection for the month: **top 10 by latest PV_Live `capacity_mwp`**.
+  Freeze the selected IDs, capacity values, source, and query timestamp in a
+  manifest before staging data.
+- First, run an **8-hour coverage and shape check** on the existing June 21–27
+  GSP 199 week. This isolates the change in forecast horizon and avoids the
+  cost of multi-GSP data acquisition until the full window is verified.
+- UKV storage/model selection: retain all **17 mapped source variables** in
+  the processed UKV store; select only `t`, `dswrf`, `dlwrf`, `hcc`, `mcc`, and
+  `lcc` as model inputs for now.
+- Model forecast/history: **480 / 120 minutes**.
+- Forecast quantiles: **p10, p50, p90**, configured as `[0.1, 0.5, 0.9]`.
+- Satellite and UKV encoders: use reference-sized encoders
+  (`out_features: 256`, six Conv3D layers, 32 Conv3D channels).
+- PV-site encoder: **disabled**. `include_generation_history` also remains
+  false. This makes the baseline comparison easier to interpret.
+- Solar azimuth/elevation: **enabled**, every 30 minutes from t0−120 to t0+480
+  (21 points, inclusive).
+- All timestamps are UTC. The 8-hour coverage split must purge at least eight
+  hours between training targets and validation origins.
+
+## Configuration comparison
+
+| Setting | Repository reference | Completed simplified smoke | Agreed scale-up |
+|---|---|---|---|
+| Model config | `configs.example/model/late_fusion.yaml` | `Luke-ARC/configs/late_fusion_3h_smoke.yaml` | `Luke-ARC/configs/late_fusion_8h_scaleup.yaml` |
+| Sampler config | `configs.example/datamodule/configuration/example_configuration.yaml` | `Luke-ARC/configs/sampler_2020_smoke.yaml` plus runner overrides | `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml` |
+| Period / locations | General template | 21–27 June 2020; GSP 199 | Coverage: same week/GSP; pilot: June 2020, top 10 latest-capacity GSPs |
+| NWP | Example has UKV and ECMWF encoders | UKV only | UKV only |
+| UKV channels | Model says 2 input channels, example sampler lists 17 | All 17 used | Store all 17; model selects six paper variables (`in_channels: 6`) |
+| UKV encoder | 256 output, 6 layers, 32 channels | 128 output, 3 layers, 16 channels | 256 output, 6 layers, 32 channels |
+| Satellite encoder | 256 output, 6 layers, 32 channels | 128 output, 3 layers, 16 channels | 256 output, 6 layers, 32 channels |
+| Forecast / history | 480 / 120 minutes | 180 / 120 minutes | 480 / 120 minutes |
+| Quantiles | Seven: .02, .1, .25, .5, .75, .9, .98 | .1, .5, .9 | .1, .5, .9 |
+| PV-site encoder | Active in example | Disabled | Disabled |
+| Solar position | Enabled | Enabled, to +180 minutes | Enabled, to +480 minutes |
+| Training | Example model config, not a protocol | 3 CPU epochs; one-week chronological split | Coverage stage has no training; monthly protocol to be chosen after it passes |
+
+The repository example is a reference template, not proof of OCF's private
+operational checkpoint configuration. Its UKV channel mismatch (model says 2,
+sampler says 17) and -60-minute data interval versus 120-minute history need
+careful reconciliation; the dedicated scale-up files explicitly align these.
+
+## Solar position inputs
+
+Yes, solar position is already used. The model config sets `include_sun: True`;
+`PVNetDataModule`/`ocf-data-sampler` creates azimuth and elevation from the
+sample time and GSP coordinates; `pvnet/models/late_fusion/late_fusion.py`
+concatenates them and feeds them through a small fully connected layer. The
+8-hour config asks for 21 half-hourly positions from t0−120 to t0+480. The
+coverage checker verifies those shapes.
+
+## Six selected UKV variables
+
+The paper variables map to the CEDA/UKV data names as follows:
+
+1. 2-metre temperature: `t`
+2. downward short-wave radiation flux: `dswrf`
+3. downward long-wave radiation flux: `dlwrf`
+4. high cloud fraction: `hcc`
+5. medium cloud fraction: `mcc`
+6. low cloud fraction: `lcc`
+
+All 17 mapped variables remain in the prepared store, so later ablations do not
+need to download the GRIB source again. The sampler selects only the six above
+for model input. This reduces model tensors and encoder work, but does not
+reduce raw CEDA transfer because the wholesale files package fields together.
+
+## One-week coverage workflow
+
+The new stage is deliberately isolated from the old 3-hour smoke artifacts:
+
+- `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`
+- `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml`
+- `Luke-ARC/prepare_ukv_week_8h_coverage.py` and
+  `Luke-ARC/prepare_ukv_week_8h_coverage.sbatch`
+- `Luke-ARC/prepare_pvlive_week_8h.py` and
+  `Luke-ARC/prepare_pvlive_week_8h.sbatch`
+- `Luke-ARC/check_2020_week_8h_coverage.py` and
+  `Luke-ARC/check_2020_week_8h_coverage.sbatch`
+
+UKV is rebuilt for the complete −120..+480-minute window and keeps all 17
+fields. The PV_Live helper fetches the additional future target values needed
+through +8 hours and requires finite effective `capacity_mwp` from the primary
+or backup API; it does not silently substitute installed capacity. The checker
+iterates all sampler-valid origins, verifies UKV (11×6×24×24), satellite
+(7×11×24×24), generation (21), and solar (21 each) shapes, validates a batch
+against the model config, and exits without training.
+
+The checked satellite week already exists at
+`$PVNET_DATA_ROOT/public_bucket_diagnostic/satellite_gsp199_20200621_week_public_sampler.zarr`.
+The coverage run needs a new UKV store and PV_Live store under
+`$PVNET_DATA_ROOT/scaleup_2020_june/`. The UKV job uses CEDA credentials; the
+satellite archive is public; PV_Live needs no credential.
+
+After the one-week check passes, the month pilot needs a capacity ranking
+manifest, multi-GSP PV_Live target store, and cycle-centric shared UKV and
+satellite staging. Download each UKV forecast cycle once and crop all selected
+GSPs from it; do not repeat whole GRIB downloads per GSP. Keep data, logs, and
+manifests under `$PVNET_DATA_ROOT`, not Git.
+
+## Split, scale, and evaluation
+
+The one-week shape check is not a train/validation experiment. For the month
+pilot, use a provisional chronological split with an 8-hour purge to check the
+training pipeline. Agree final train/validation/test periods before any
+2020–2021 skill claims; reserve a final unseen time block and report per-lead
+metrics against persistence.
+
+The successful old 3-hour smoke run validated data loading and training plumbing
+only; its validation errors were worse than persistence. Its 3 CPU epochs and
+metrics are not evidence of useful forecast skill. June 2020 UKV staging cost
+was high (roughly 28 GB per week at the prior two-wholesale method), so measure
+the one-month transfer, disk use, gaps, and runtime before planning a two-year
+run.
+
+## Decisions still open after the coverage check
+
+1. Final 2020–2021 train/validation/test date blocks. A candidate is train in
+   2020, validation on a late-2020 block, and final test in 2021, with an
+   8-hour purge at each boundary.
+2. Monthly training protocol: batch size, epochs/early stopping, random seed,
+   and HTC GPU/Slurm resources. These are not set by the plumbing smoke test.
+3. Latest-capacity ranking snapshot and selected IDs. The selector should
+   record endpoint and timestamp and freeze the ranking before data staging.
+4. Whether to evaluate an all-17-UKV ablation later. It is intentionally not
+   part of this first model run.
+
+## Repository map
+
+| Purpose | Path |
+|---|---|
+| Reference model / sampler | `configs.example/model/late_fusion.yaml`; `configs.example/datamodule/configuration/example_configuration.yaml` |
+| Local Luke-edited model / sampler | `configs/model/late_fusion.yaml`; `configs/datamodule/configuration/example_configuration.yaml` |
+| Historical 3-hour HTC smoke | `Luke-ARC/configs/late_fusion_3h_smoke.yaml`; `Luke-ARC/configs/sampler_2020_smoke.yaml`; `Luke-ARC/run_2020_week_smoke.py` |
+| New 8-hour coverage config | `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`; `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml` |
+| New 8-hour coverage jobs | `Luke-ARC/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/prepare_pvlive_week_8h.py`; `Luke-ARC/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
+| Solar feature path | `pvnet/models/base_model.py`; `pvnet/models/late_fusion/late_fusion.py`; `pvnet/utils.py` |

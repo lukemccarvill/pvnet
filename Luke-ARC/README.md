@@ -157,6 +157,58 @@ sbatch --export=ALL Luke-ARC/run_2020_week_smoke.sbatch
 
 Check the job with `squeue -j <job-id>`, `tail -n 40 pvnet-week-smoke-<job-id>.out`, and `sacct -j <job-id> --format=JobID,State,Elapsed,ExitCode`. The job uses HTC's `medium` partition, four CPU cores, 32 GB memory, and no GPU. Review the batch log and metrics JSON before treating the smoke test as complete. Notebook sections 9 and 10 remain useful for interactive inspection, but run them only from an HTC compute allocation—not the `nx-tsn01` kernel.
 
+## Check the full 8-hour input window before scaling up
+
+This is a separate, no-training check for the agreed 8-hour configuration. It
+reuses the already staged GSP 199 satellite week, creates a new UKV store with
+all 17 source fields across the full −120 to +480 minute window, and fetches
+PV_Live targets through the end of that forecast window. The sampler/model use
+only the six paper UKV fields: `t`, `dswrf`, `dlwrf`, `hcc`, `mcc`, and `lcc`.
+The prior 3-hour stores and smoke scripts are not overwritten.
+
+Push/pull the new repository files first. On HTC, from the PVNet repository
+root, load the environment and set the persistent paths:
+
+```bash
+cd "$HOME/src/PVNet"
+module load Python/3.12.3-GCCcore-13.3.0
+export PVNET_DATA_ROOT="$DATA/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+```
+
+Submit the PV_Live target fetch and UKV preparation as separate jobs:
+
+```bash
+sbatch Luke-ARC/prepare_pvlive_week_8h.sbatch
+read -r -s -p "CEDA bearer token: " CEDA_TOKEN
+printf '\n'
+export CEDA_TOKEN
+sbatch --export=ALL Luke-ARC/prepare_ukv_week_8h_coverage.sbatch
+unset CEDA_TOKEN
+```
+
+The satellite data are already staged, so do not rerun the old satellite
+stager. Monitor the jobs with `squeue -u "$USER"`, then inspect
+`pvnet-pvlive-8h-<job-id>.out` and `pvnet-ukv-8h-check-<job-id>.out`. Wait for
+both to complete before submitting the shape checker:
+
+```bash
+sacct -j <job-id> --format=JobID,State,Elapsed,ExitCode
+sbatch Luke-ARC/check_2020_week_8h_coverage.sbatch
+```
+
+Check `pvnet-8h-coverage-<job-id>.out` and confirm it reports the expected
+UKV `(11, 6, 24, 24)`, satellite `(7, 11, 24, 24)`, generation `(21,)`, and
+solar `(21,)` sequences, followed by “PVNet multimodal batch validation passed;
+no training was run.” If it fails, send back that log and the `sacct` state;
+do not start the month acquisition yet.
+
+The UKV job requires a CEDA bearer token and reads the existing grid pilot at
+`$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_20200621_06/`. If the job says
+that pilot GRIB is missing, stop and report the exact path rather than
+redownloading anything. All newly generated stores go under
+`$PVNET_DATA_ROOT/scaleup_2020_june/`.
+
 ## Storage and transfer
 
 - Keep source code in the Git checkout; keep persistent datasets, crops, logs, and checkpoints under `$DATA`.
