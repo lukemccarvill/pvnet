@@ -115,11 +115,26 @@ The coverage run needs a new UKV store and PV_Live store under
 `$PVNET_DATA_ROOT/scaleup_2020_june/`. The UKV job uses CEDA credentials; the
 satellite archive is public; PV_Live needs no credential.
 
-After the one-week check passes, the month pilot needs a capacity ranking
-manifest, multi-GSP PV_Live target store, and cycle-centric shared UKV and
-satellite staging. Download each UKV forecast cycle once and crop all selected
-GSPs from it; do not repeat whole GRIB downloads per GSP. Keep data, logs, and
-manifests under `$PVNET_DATA_ROOT`, not Git.
+The June top-10 pilot workflow is now represented by:
+
+- `Luke-ARC/prepare_june_2020_top10_pvlive.py` and its Slurm wrapper: fetches
+  latest available `capacity_mwp` for all GSPs, freezes the top-10 manifest,
+  audits June target coverage, and writes a multi-location PV_Live Zarr.
+- `Luke-ARC/stage_satellite_june_top10.py` and its Slurm wrapper: stages June
+  non-HRV scans into a shared sparse spatial box containing the selected
+  24×24 patches, preserving scan gaps.
+- `Luke-ARC/prepare_ukv_june_top10.py` and its Slurm wrapper: downloads each
+  UKV cycle once and writes all 17 source variables into a shared sparse box
+  containing all ten 24×24 patches.
+- `Luke-ARC/check_june_2020_top10_coverage.py` and its Slurm wrapper: reports
+  valid origins per GSP, checks representative samples across the month, and
+  validates a multimodal batch without training.
+
+Keep data, logs, and manifests under `$PVNET_DATA_ROOT`, not Git. The two raster
+stores retain the top-10 patches in a common coordinate grid, with NaNs between
+the patches. The bounding source reads may span a large part of Britain; their
+actual spatial size and runtime are logged and should be reviewed before
+planning a longer period.
 
 ## Split, scale, and evaluation
 
@@ -156,5 +171,6 @@ run.
 | Local Luke-edited model / sampler | `configs/model/late_fusion.yaml`; `configs/datamodule/configuration/example_configuration.yaml` |
 | Historical 3-hour HTC smoke | `Luke-ARC/configs/late_fusion_3h_smoke.yaml`; `Luke-ARC/configs/sampler_2020_smoke.yaml`; `Luke-ARC/run_2020_week_smoke.py` |
 | New 8-hour coverage config | `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`; `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml` |
-| New 8-hour coverage jobs | `Luke-ARC/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/prepare_pvlive_week_8h.py`; `Luke-ARC/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
+| New 8-hour single-GSP coverage jobs | `Luke-ARC/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/prepare_pvlive_week_8h.py`; `Luke-ARC/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
+| June top-10 pilot jobs | `Luke-ARC/prepare_june_2020_top10_pvlive.py`; `Luke-ARC/stage_satellite_june_top10.py`; `Luke-ARC/prepare_ukv_june_top10.py`; `Luke-ARC/check_june_2020_top10_coverage.py` and matching `.sbatch` files |
 | Solar feature path | `pvnet/models/base_model.py`; `pvnet/models/late_fusion/late_fusion.py`; `pvnet/utils.py` |

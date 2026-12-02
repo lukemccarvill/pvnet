@@ -1,4 +1,5 @@
 *(This was written entirely by Codex, on 23 Nov 2026, prompted by Luke)*
+- edited on 2 Dec 2026 by Codex
 
 # PVNet on Oxford ARC HTC
 
@@ -208,6 +209,55 @@ The UKV job requires a CEDA bearer token and reads the existing grid pilot at
 that pilot GRIB is missing, stop and report the exact path rather than
 redownloading anything. All newly generated stores go under
 `$PVNET_DATA_ROOT/scaleup_2020_june/`.
+
+## Prepare the June 2020 top-10 GSP pilot
+
+After the one-week coverage check has passed, start with the latest-capacity
+selection and PV_Live coverage job:
+
+```bash
+sbatch Luke-ARC/prepare_june_2020_top10_pvlive.sbatch
+```
+
+It queries effective `capacity_mwp`, freezes the selected ten and query times
+in `top10_gsp_latest_capacity.json`, saves the full rank table as
+`gsp_capacity_ranking_latest.csv`, checks June 2020 target coverage, and writes
+the multi-location PV_Live Zarr. Review the selected IDs and
+`top10_pvlive_june_2020_coverage.csv` before spending time on raster downloads.
+If the job stops after writing the manifest, rerunning it reuses that frozen
+selection rather than silently choosing a new top 10.
+
+Once the ranking/target outputs are satisfactory, stage satellite and UKV from
+the repository root. The satellite source is public. UKV needs a CEDA bearer
+token; the script reuses the already-downloaded UKV grid pilot and downloads
+each June forecast cycle once, then creates 24×24 patches for all ten GSPs.
+The stored UKV raster keeps all 17 variables; the model sampler uses six.
+
+```bash
+sbatch Luke-ARC/stage_satellite_june_top10.sbatch
+read -r -s -p "CEDA bearer token: " CEDA_TOKEN
+printf '\n'
+export CEDA_TOKEN
+sbatch --export=ALL Luke-ARC/prepare_ukv_june_top10.sbatch
+unset CEDA_TOKEN
+```
+
+Both jobs checkpoint their work and can be resubmitted after interruption; the
+satellite checkpoints are in `satellite_top10_june_2020_parts/` and UKV cycle
+crops are in `ukv_top10_june_2020_h120_f480_cycles/`. UKV input is much larger
+than the satellite archive reads, so expect a substantial transfer and monitor
+the logs. Submit the sampler coverage check only after the three final stores
+exist:
+
+```bash
+sbatch Luke-ARC/check_june_2020_top10_coverage.sbatch
+```
+
+The coverage checker reports retained origins per GSP, checks representative
+samples from the start, middle, and end for each GSP, validates a multimodal
+batch against the 8-hour model config, and does not train. Its JSON report is
+`top10_june_2020_sampler_coverage.json`. Review that report and storage/runtime
+before setting a month-long training protocol.
 
 ## Storage and transfer
 
