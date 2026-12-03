@@ -264,6 +264,46 @@ batch against the 8-hour model config, and does not train. Its JSON report is
 `top10_june_2020_sampler_coverage.json`. Review that report and storage/runtime
 before setting a month-long training protocol.
 
+### Train and test the June top-10 plumbing pilot
+
+After the UKV job is complete and the top-10 coverage checker has passed, the
+pilot runner trains on the first part of June, selects a checkpoint using the
+middle validation block, and evaluates the final block once as held-out test
+data. The UTC origin periods are recorded in
+`scaleup_experiment_design.md`; each boundary has an 8.5-hour gap so an
+8-hour training target window cannot reach into the next partition. This is a
+short pipeline pilot, not a final forecast-skill result. It uses the frozen
+top-10 GSP manifest and the reference-sized encoder config.
+
+From the repository root on the HTC login node, after the UKV and coverage
+jobs finish successfully:
+
+```bash
+cd "$HOME/src/PVNet"
+module load Python/3.12.3-GCCcore-13.3.0
+export PVNET_DATA_ROOT="$DATA/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+sbatch Luke-ARC/train_june_2020_top10.sbatch
+```
+
+The job requests one GPU, four CPUs, and 48 GB memory on `medium`. It writes a
+timestamped run directory under
+`$PVNET_DATA_ROOT/scaleup_2020_june/model_runs/` with config snapshots, the
+frozen GSP manifest, best validation checkpoint, run metadata, and
+`test_metrics.json`. Monitor it with:
+
+```bash
+squeue -j <job-id>
+tail -f pvnet-june-pilot-<job-id>.out
+sacct -j <job-id> --format=JobID,State,Elapsed,ExitCode
+```
+
+The test report includes pooled and per-GSP MAE/MSE by forecast lead,
+persistence baselines, quantile loss, and daylight quantile coverage. If the
+HTC `medium` partition rejects GPU requests, do not remove the GPU request and
+silently run the full pilot on CPU; send back the scheduler error so the
+partition/resource request can be adjusted.
+
 ## Storage and transfer
 
 - Keep source code in the Git checkout; keep persistent datasets, crops, logs, and checkpoints under `$DATA`.

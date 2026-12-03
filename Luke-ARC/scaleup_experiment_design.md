@@ -151,13 +151,49 @@ was high (roughly 28 GB per week at the prior two-wholesale method), so measure
 the one-month transfer, disk use, gaps, and runtime before planning a two-year
 run.
 
+## June train/validation/test plumbing pilot
+
+The initial June top-10 training/evaluation runner is implemented in
+`Luke-ARC/train_june_2020_top10.py`, submitted with
+`Luke-ARC/train_june_2020_top10.sbatch`. It is explicitly a workflow pilot,
+not the final 2020–2021 skill experiment.
+
+The provisional UTC origin windows are:
+
+| Partition | First origin | Last origin |
+|---|---|---|
+| Train | 2020-06-01 00:00 | 2020-06-20 15:30 |
+| Validation | 2020-06-21 00:00 | 2020-06-25 15:30 |
+| Test | 2020-06-26 00:00 | 2020-06-30 15:30 |
+
+The 8-hour forecast means each boundary leaves an 8.5-hour gap between the
+last origin in one block and the first origin in the next. The final test
+origin is limited to June 30 15:30 because the staged PV_Live data end at July
+1 00:00 UTC. Validation selects the checkpoint; the test block is evaluated
+once afterward and does not influence training or checkpoint selection.
+
+Pilot training uses seed 2727831, batch size 16, at most 12 epochs, and early
+stopping after 7 validation checks without at least 0.001 improvement in
+`quantile_loss/val` (with a 3-epoch minimum). The reference-sized encoders,
+three quantiles, six selected UKV channels, and top-10 location mapping come
+from the scale-up configs and frozen manifest. Each run writes its split,
+config snapshots, selected-GSP manifest, best checkpoint, and held-out test
+metrics beneath
+`$PVNET_DATA_ROOT/scaleup_2020_june/model_runs/`. Test metrics include pooled
+and per-GSP lead-time MAE/MSE, persistence comparisons, quantile loss, and
+daylight quantile coverage.
+
+This pilot split and training schedule are provisional. The final 2020–2021
+experiment still needs a longer chronological split and a protocol appropriate
+for the research question.
+
 ## Decisions still open after the coverage check
 
 1. Final 2020–2021 train/validation/test date blocks. A candidate is train in
    2020, validation on a late-2020 block, and final test in 2021, with an
    8-hour purge at each boundary.
-2. Monthly training protocol: batch size, epochs/early stopping, random seed,
-   and HTC GPU/Slurm resources. These are not set by the plumbing smoke test.
+2. Final 2020–2021 training protocol and HTC GPU/Slurm resources. The values
+   above apply only to the June plumbing pilot.
 3. Latest-capacity ranking snapshot and selected IDs. The selector should
    record endpoint and timestamp and freeze the ranking before data staging.
 4. Whether to evaluate an all-17-UKV ablation later. It is intentionally not
