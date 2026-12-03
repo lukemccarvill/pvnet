@@ -29,6 +29,10 @@ FREQUENCY = "30min"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+class NoCapacityAvailableError(RuntimeError):
+    """PV_Live responded successfully but exposed no positive capacity in range."""
+
+
 def request_json(url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
     """GET JSON with bounded retries and simple exponential backoff."""
     error: Exception | None = None
@@ -58,11 +62,19 @@ def parse_outturn(payload: dict[str, Any], source: str) -> pd.DataFrame:
     return frame.sort_values("datetime_gmt").drop_duplicates("datetime_gmt").reset_index(drop=True)
 
 
+def write_json_checkpoint(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write the ranking state so an interrupted job can resume."""
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2, default=str) + "\n")
+    temporary.replace(path)
+
+
 def fetch_one_capacity(gsp_id: int, gsp_name: str, now: pd.Timestamp) -> dict[str, Any]:
     """Find the newest available finite effective capacity for one GSP."""
     # Allow for PV_Live publication latency, then walk backwards if that exact
     # half-hour has no row. The selected timestamp is recorded per GSP.
     first_snapshot = (now - pd.Timedelta(days=2)).floor("30min")
+    last_error: str | None = None
     for day_back in range(15):
         snapshot = first_snapshot - pd.Timedelta(days=day_back)
         stamp = snapshot.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -84,7 +96,13 @@ def fetch_one_capacity(gsp_id: int, gsp_name: str, now: pd.Timestamp) -> dict[st
             except (RuntimeError, ValueError, KeyError, IndexError) as exc:
                 last_error = f"{root} {stamp}: {exc}"
         time.sleep(0.08)
-    raise RuntimeError(f"Could not retrieve finite capacity_mwp for GSP {gsp_id} ({gsp_name})")
+    if last_error is None:
+        raise NoCapacityAvailableError(
+            f"PV_Live returned no positive capacity_mwp for GSP {gsp_id} ({gsp_name}) "
+            f"at any queried snapshot from {first_snapshot:%Y-%m-%d} through "
+            f"{(first_snapshot - pd.Timedelta(days=14)):%Y-%m-%d}."
+        )
+    raise RuntimeError(f"Could not retrieve finite capacity_mwp for GSP {gsp_id} ({gsp_name}): {last_error}")
 
 
 def fetch_month(gsp_id: int, gsp_name: str, start: pd.Timestamp, end: pd.Timestamp) -> tuple[pd.DataFrame, str]:
@@ -119,6 +137,7 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "top10_gsp_latest_capacity.json"
     ranking_path = output_dir / "gsp_capacity_ranking_latest.csv"
+    ranking_state_path = output_dir / "gsp_capacity_ranking_progress.json"
     coverage_path = output_dir / "top10_pvlive_june_2020_coverage.csv"
     generation_store = output_dir / "pvlive_top10_june_2020_h120_f480.zarr"
     staging_store = output_dir / "pvlive_top10_june_2020_h120_f480.zarr.building"
@@ -134,31 +153,117 @@ def main() -> None:
         selected = pd.DataFrame(manifest["selected_gsps"])
         api_sources = dict(manifest.get("pvlive_api_sources", {}))
         ranking_run_time = manifest["ranking_run_time_utc"]
+        ranking = pd.read_csv(ranking_path) if ranking_path.exists() else pd.DataFrame()
+        if ranking_state_path.exists():
+            ranking_state = json.loads(ranking_state_path.read_text())
+            names = {int(row["gsp_id"]): str(row["gsp_name"]) for row in ranking_state["gsp_list"]}
+            unavailable = dict(ranking_state.get("without_positive_capacity", {}))
+        else:
+            names = {int(row["gsp_id"]): str(row["gsp_name"]) for row in ranking.to_dict("records")}
+            names.update({int(row["gsp_id"]): str(row["gsp_name"]) for row in manifest["selected_gsps"]})
+            unavailable = {
+                str(row["gsp_id"]): row.get("reason", "no positive capacity")
+                for row in manifest.get("gsp_without_positive_capacity", [])
+            }
+            names.update({int(row["gsp_id"]): str(row["gsp_name"]) for row in manifest.get("gsp_without_positive_capacity", [])})
         print(f"Reusing frozen GSP selection from {manifest_path}", flush=True)
     else:
-        listing = request_json(primary + RANKING_ENDPOINT)
-        rows = listing.get("data", [])
-        names = {int(row[0]): str(row[1]) for row in rows if int(row[0]) != 0}
-        if len(names) < GSP_COUNT:
-            raise ValueError(f"PV_Live returned only {len(names)} non-national GSPs.")
+        if ranking_state_path.exists():
+            ranking_state = json.loads(ranking_state_path.read_text())
+            names = {int(row["gsp_id"]): str(row["gsp_name"]) for row in ranking_state["gsp_list"]}
+            capacities = list(ranking_state.get("capacities", []))
+            errors = dict(ranking_state.get("errors", {}))
+            unavailable = dict(ranking_state.get("without_positive_capacity", {}))
+            now = pd.Timestamp(ranking_state["ranking_run_time_utc"])
+            print(
+                f"Resuming capacity ranking: {len(capacities)}/{len(names)} GSPs saved; "
+                f"ranking snapshot no later than {now - pd.Timedelta(days=2)} UTC",
+                flush=True,
+            )
+        else:
+            listing = request_json(primary + RANKING_ENDPOINT)
+            rows = listing.get("data", [])
+            names = {int(row[0]): str(row[1]) for row in rows if int(row[0]) != 0}
+            if len(names) < GSP_COUNT:
+                raise ValueError(f"PV_Live returned only {len(names)} non-national GSPs.")
+            capacities = []
+            errors = {}
+            unavailable = {}
+            ranking_state = {
+                "ranking_run_time_utc": now.isoformat(),
+                "gsp_list": [{"gsp_id": gid, "gsp_name": name} for gid, name in names.items()],
+                "capacities": capacities,
+                "errors": errors,
+                "without_positive_capacity": unavailable,
+            }
+            write_json_checkpoint(ranking_state_path, ranking_state)
 
-        print(f"PV_Live GSPs to rank: {len(names)}; ranking snapshot no later than {now - pd.Timedelta(days=2)} UTC", flush=True)
+        completed_ids = {int(row["gsp_id"]) for row in capacities} | {int(gid) for gid in unavailable}
+        pending_names = {gid: name for gid, name in names.items() if gid not in completed_ids}
+        print(
+            f"PV_Live capacity ranking: {len(names)} GSPs total; "
+            f"{len(completed_ids)} already saved, {len(pending_names)} to retry/query",
+            flush=True,
+        )
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             futures = {
                 pool.submit(fetch_one_capacity, gsp_id, name, now): gsp_id
-                for gsp_id, name in names.items()
+                for gsp_id, name in pending_names.items()
             }
-            capacities = []
+            finished = 0
             for future in concurrent.futures.as_completed(futures):
-                row = future.result()
-                capacities.append(row)
-                if len(capacities) % 25 == 0 or len(capacities) == len(names):
-                    print(f"Capacity ranking progress: {len(capacities)}/{len(names)} GSPs", flush=True)
+                gsp_id = futures[future]
+                finished += 1
+                try:
+                    row = future.result()
+                    capacities.append(row)
+                    errors.pop(str(gsp_id), None)
+                    print(
+                        f"Capacity saved: GSP {gsp_id} ({row['gsp_name']}) = "
+                        f"{row['capacity_mwp']:.3f} MWp at {row['capacity_time_utc']}",
+                        flush=True,
+                    )
+                except NoCapacityAvailableError as exc:
+                    unavailable[str(gsp_id)] = f"{names[gsp_id]}: {exc}"
+                    errors.pop(str(gsp_id), None)
+                    print(f"No current positive capacity: GSP {gsp_id} ({names[gsp_id]}): {exc}", flush=True)
+                except Exception as exc:
+                    errors[str(gsp_id)] = f"{names[gsp_id]}: {exc}"
+                    print(f"Capacity lookup unresolved for GSP {gsp_id} ({names[gsp_id]}): {exc}", flush=True)
+                ranking_state["capacities"] = capacities
+                ranking_state["errors"] = errors
+                ranking_state["without_positive_capacity"] = unavailable
+                write_json_checkpoint(ranking_state_path, ranking_state)
+                if finished % 10 == 0 or finished == len(futures):
+                    print(
+                        f"Capacity ranking progress: {len(capacities)}/{len(names)} resolved; "
+                        f"{len(unavailable)} without capacity; {len(errors)} unresolved; "
+                        f"this attempt {finished}/{len(futures)}",
+                        flush=True,
+                    )
+                if len(capacities):
+                    progress_frame = pd.DataFrame(capacities).sort_values(
+                        ["capacity_mwp", "gsp_id"], ascending=[False, True]
+                    )
+                    progress_frame.to_csv(ranking_path, index=False)
+        if errors or len(capacities) + len(unavailable) != len(names):
+            unresolved = [f"{gid} ({names[int(gid)]}): {error}" for gid, error in errors.items()]
+            raise RuntimeError(
+                f"Capacity ranking incomplete: {len(capacities)} ranked, {len(unavailable)} had no positive "
+                f"capacity, {len(errors)} unresolved out of {len(names)} GSPs. "
+                f"Progress is checkpointed in {ranking_state_path}; rerun this job to retry only unresolved GSPs. "
+                + "; ".join(unresolved[:10])
+            )
         ranking = pd.DataFrame(capacities).sort_values(
             ["capacity_mwp", "gsp_id"], ascending=[False, True]
         ).reset_index(drop=True)
         ranking.insert(0, "rank", np.arange(1, len(ranking) + 1))
         ranking.to_csv(ranking_path, index=False)
+        ranking_state["capacities"] = ranking.to_dict("records")
+        ranking_state["errors"] = {}
+        ranking_state["without_positive_capacity"] = unavailable
+        ranking_state["ranking_complete"] = True
+        write_json_checkpoint(ranking_state_path, ranking_state)
         selected = ranking.head(GSP_COUNT).copy()
         import ocf_data_sampler
         from pyproj import Transformer
@@ -184,6 +289,12 @@ def main() -> None:
             "ranking_api": primary + RANKING_ENDPOINT,
             "ranking_rule": "top 10 by latest finite positive capacity_mwp; queried no later than 48h before run with per-GSP fallback timestamps",
             "ranking_run_time_utc": ranking_run_time,
+            "gsp_count_ranked": len(ranking),
+            "gsp_count_without_positive_capacity": len(unavailable),
+            "gsp_without_positive_capacity": [
+                {"gsp_id": int(gid), "gsp_name": names[int(gid)], "reason": reason}
+                for gid, reason in sorted(unavailable.items(), key=lambda item: int(item[0]))
+            ],
             "full_ranking_csv": str(ranking_path),
             "selected_gsps": selected[["rank", "gsp_id", "gsp_name", "capacity_mwp", "capacity_time_utc", "capacity_api", "longitude", "latitude"]].to_dict("records"),
             "pvlive_api_sources": api_sources,
@@ -218,7 +329,7 @@ def main() -> None:
             missing = expected.difference(actual)
             invalid_generation = int((~np.isfinite(aligned["generation_mw"].to_numpy(float))).sum())
             coverage_rows.append({
-                "rank": int(gsp_row.rank),
+                "rank": int(selected.iloc[col]["rank"]),
                 "gsp_id": int(gsp_row.gsp_id),
                 "gsp_name": str(gsp_row.gsp_name),
                 "capacity_mwp_latest": float(gsp_row.capacity_mwp),
@@ -282,6 +393,12 @@ def main() -> None:
         "target_context_end_utc": str(end),
         "pvlive_api_sources": api_sources,
         "selected_gsps": selected[["rank", "gsp_id", "gsp_name", "capacity_mwp", "capacity_time_utc", "capacity_api", "longitude", "latitude"]].to_dict("records"),
+        "gsp_count_ranked": len(ranking),
+        "gsp_count_without_positive_capacity": len(unavailable),
+        "gsp_without_positive_capacity": [
+            {"gsp_id": int(gid), "gsp_name": names[int(gid)], "reason": reason}
+            for gid, reason in sorted(unavailable.items(), key=lambda item: int(item[0]))
+        ],
         "coverage_csv": str(coverage_path),
         "full_ranking_csv": str(ranking_path),
         "generation_store": str(generation_store),

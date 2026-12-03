@@ -226,6 +226,11 @@ the multi-location PV_Live Zarr. Review the selected IDs and
 `top10_pvlive_june_2020_coverage.csv` before spending time on raster downloads.
 If the job stops after writing the manifest, rerunning it reuses that frozen
 selection rather than silently choosing a new top 10.
+During ranking, completed per-GSP lookups are checkpointed in
+`gsp_capacity_ranking_progress.json` and the partial CSV is updated. If one or
+more endpoints fail, rerun the same job: it retries only unresolved GSPs using
+the original ranking snapshot time. Do not proceed to raster staging until all
+334 non-national GSPs have a capacity result and the top-10 manifest is written.
 
 Once the ranking/target outputs are satisfactory, stage satellite and UKV from
 the repository root. The satellite source is public. UKV needs a CEDA bearer
