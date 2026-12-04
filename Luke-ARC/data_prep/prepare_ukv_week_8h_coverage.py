@@ -1,7 +1,7 @@
-"""Download, crop, and assemble the June 2020 GSP 199 UKV week on HTC.
+"""Download and crop UKV for the June 2020 8-hour GSP 199 coverage check on HTC.
 
 The job is restartable at cycle boundaries. Completed per-cycle crops are kept
-under ``$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_h120_f120_cycles``;
+under ``$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_h120_f480_cycles``;
 raw GRIBs are deleted only after their crop has been saved successfully.
 """
 
@@ -23,9 +23,9 @@ import yaml
 from eccodes import codes_get, codes_grib_new_from_file, codes_release
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_smoke.yaml"
-MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_3h_smoke.yaml"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
+MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup.yaml"
 WEEK_START = pd.Timestamp("2020-06-21T00:00:00Z")
 WEEK_END = pd.Timestamp("2020-06-28T00:00:00Z")  # exclusive
 SAMPLE_INTERVAL = pd.Timedelta(minutes=30)
@@ -178,8 +178,8 @@ def load_configuration():
     with MODEL_CONFIG_PATH.open() as stream:
         model_cfg = yaml.safe_load(stream)["model"]
     ukv_cfg = data_cfg["nwp"]["ukv"]
-    if list(ukv_cfg["channels"]) != list(CHANNEL_SOURCE):
-        raise ValueError("UKV channel list differs from the mapping used by this worker.")
+    if not set(ukv_cfg["channels"]).issubset(CHANNEL_SOURCE):
+        raise ValueError("Model-selected UKV channels are missing from the 17-channel source mapping.")
     return data_cfg, model_cfg, ukv_cfg
 
 
@@ -194,9 +194,10 @@ def main() -> None:
     data_root = Path(data_root_text).expanduser()
     diagnostic_dir = data_root / "public_bucket_diagnostic"
     pilot_dir = diagnostic_dir / "ukv_20200621_06"
-    raw_dir = diagnostic_dir / "ukv_20200621_28_raw"
-    crop_dir = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_cycles"
-    zarr_path = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_sampler.zarr"
+    scaleup_dir = data_root / "scaleup_2020_june"
+    raw_dir = scaleup_dir / "ukv_20200621_8h_raw"
+    crop_dir = scaleup_dir / "ukv_gsp199_20200621_week_h120_f480_cycles"
+    zarr_path = scaleup_dir / "ukv_gsp199_20200621_week_h120_f480_sampler.zarr"
     for path in (raw_dir, crop_dir):
         path.mkdir(parents=True, exist_ok=True)
     if zarr_path.exists():

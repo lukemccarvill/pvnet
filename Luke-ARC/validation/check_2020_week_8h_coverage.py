@@ -15,7 +15,7 @@ from pvnet.datamodule import PVNetDataModule, collate_fn
 from pvnet.utils import validate_batch_against_config
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
 MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup.yaml"
 WEEK_START = pd.Timestamp("2020-06-21T00:00:00Z")

@@ -3,7 +3,18 @@
 
 # PVNet on Oxford ARC HTC
 
-This directory contains the HPC handoff helpers. The exploratory and plotting work remains in `Luke/`; data and run outputs on ARC live under `$DATA`, not in this Git repository.
+This directory contains the ARC workflow, grouped by purpose:
+
+- `environment/`: environment and GPU preflight
+- `data_prep/`: PV_Live, satellite, and UKV preparation jobs
+- `validation/`: input coverage and shape checks
+- `training/`: training runners and Slurm jobs
+- `analysis/`: post-hoc metrics and plotting tools
+- `configs/`: tracked sampler and model configs
+- `results/`: compact reviewed metrics and figures only
+
+Raw data, intermediate crops, and model checkpoints remain under `$DATA` on
+ARC, not in this Git repository.
 
 ## Planned first run
 
@@ -39,11 +50,11 @@ This directory contains the HPC handoff helpers. The exploratory and plotting wo
    "$PVNET_VENV/bin/python" -m ipykernel install --user --name pvnet-htc --display-name "PVNet (HTC)"
    ```
 
-6. Run the small HTC GPU preflight from `Luke-ARC/`:
+6. From the repository root, run the small HTC GPU preflight:
 
    ```bash
-   cd Luke-ARC
-   sbatch gpu_environment_check.sbatch
+   cd "$HOME/src/PVNet"
+   sbatch Luke-ARC/environment/gpu_environment_check.sbatch
    ```
 
    Check the resulting `pvnet-envcheck-<job-id>.out`. It checks imports and whether PyTorch can see and use the allocated GPU. It does not download data or run training.
@@ -61,7 +72,7 @@ cd <repo-root>
 export PVNET_DATA_ROOT="<project-data-path>/pvnet"
 export PVNET_VENV="<project-data-path>/pvnet/venvs/pvnet-smoke"
 source "$PVNET_VENV/bin/activate"
-python Luke-ARC/download_ukv_pilot.py
+python Luke-ARC/data_prep/download_ukv_pilot.py
 ```
 
 The script prompts for a CEDA bearer token without echoing it unless `CEDA_TOKEN` is already set in the shell. It writes only to `$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_20200621_06/`. Do not put credentials in the notebook, a job script, or Git.
@@ -90,7 +101,7 @@ export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
 read -r -s -p "CEDA bearer token: " CEDA_TOKEN
 printf '\n'
 export CEDA_TOKEN
-sbatch --export=ALL Luke-ARC/prepare_ukv_week.sbatch
+sbatch --export=ALL Luke-ARC/data_prep/prepare_ukv_week.sbatch
 unset CEDA_TOKEN
 ```
 
@@ -121,7 +132,7 @@ cd "$HOME/src/PVNet"
 module load Python/3.12.3-GCCcore-13.3.0
 export PVNET_DATA_ROOT="$DATA/pvnet"
 export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
-sbatch --export=ALL Luke-ARC/stage_satellite_week.sbatch
+sbatch --export=ALL Luke-ARC/data_prep/stage_satellite_week.sbatch
 ```
 
 Check progress and completion using the job ID printed by `sbatch`:
@@ -153,7 +164,7 @@ cd "$HOME/src/PVNet"
 module load Python/3.12.3-GCCcore-13.3.0
 export PVNET_DATA_ROOT="$DATA/pvnet"
 export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
-sbatch --export=ALL Luke-ARC/run_2020_week_smoke.sbatch
+sbatch --export=ALL Luke-ARC/training/run_2020_week_smoke.sbatch
 ```
 
 Check the job with `squeue -j <job-id>`, `tail -n 40 pvnet-week-smoke-<job-id>.out`, and `sacct -j <job-id> --format=JobID,State,Elapsed,ExitCode`. The job uses HTC's `medium` partition, four CPU cores, 32 GB memory, and no GPU. Review the batch log and metrics JSON before treating the smoke test as complete. Notebook sections 9 and 10 remain useful for interactive inspection, but run them only from an HTC compute allocation—not the `nx-tsn01` kernel.
@@ -180,11 +191,11 @@ export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
 Submit the PV_Live target fetch and UKV preparation as separate jobs:
 
 ```bash
-sbatch Luke-ARC/prepare_pvlive_week_8h.sbatch
+sbatch Luke-ARC/data_prep/prepare_pvlive_week_8h.sbatch
 read -r -s -p "CEDA bearer token: " CEDA_TOKEN
 printf '\n'
 export CEDA_TOKEN
-sbatch --export=ALL Luke-ARC/prepare_ukv_week_8h_coverage.sbatch
+sbatch --export=ALL Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.sbatch
 unset CEDA_TOKEN
 ```
 
@@ -195,7 +206,7 @@ both to complete before submitting the shape checker:
 
 ```bash
 sacct -j <job-id> --format=JobID,State,Elapsed,ExitCode
-sbatch Luke-ARC/check_2020_week_8h_coverage.sbatch
+sbatch Luke-ARC/validation/check_2020_week_8h_coverage.sbatch
 ```
 
 Check `pvnet-8h-coverage-<job-id>.out` and confirm it reports the expected
@@ -216,7 +227,7 @@ After the one-week coverage check has passed, start with the latest-capacity
 selection and PV_Live coverage job:
 
 ```bash
-sbatch Luke-ARC/prepare_june_2020_top10_pvlive.sbatch
+sbatch Luke-ARC/data_prep/prepare_june_2020_top10_pvlive.sbatch
 ```
 
 It queries effective `capacity_mwp`, freezes the selected ten and query times
@@ -239,11 +250,11 @@ each June forecast cycle once, then creates 24×24 patches for all ten GSPs.
 The stored UKV raster keeps all 17 variables; the model sampler uses six.
 
 ```bash
-sbatch Luke-ARC/stage_satellite_june_top10.sbatch
+sbatch Luke-ARC/data_prep/stage_satellite_june_top10.sbatch
 read -r -s -p "CEDA bearer token: " CEDA_TOKEN
 printf '\n'
 export CEDA_TOKEN
-sbatch --export=ALL Luke-ARC/prepare_ukv_june_top10.sbatch
+sbatch --export=ALL Luke-ARC/data_prep/prepare_ukv_june_top10.sbatch
 unset CEDA_TOKEN
 ```
 
@@ -258,7 +269,7 @@ sampler-Zarr assembly. Submit the sampler coverage check only after the three
 final stores exist:
 
 ```bash
-sbatch Luke-ARC/check_june_2020_top10_coverage.sbatch
+sbatch Luke-ARC/validation/check_june_2020_top10_coverage.sbatch
 ```
 
 The coverage checker reports retained origins per GSP, checks representative
@@ -286,7 +297,7 @@ cd "$HOME/src/PVNet"
 module load Python/3.12.3-GCCcore-13.3.0
 export PVNET_DATA_ROOT="$DATA/pvnet"
 export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
-sbatch Luke-ARC/train_june_2020_top10.sbatch
+sbatch Luke-ARC/training/train_june_2020_top10.sbatch
 ```
 
 The job requests one GPU, four CPUs, and 48 GB memory on `medium`. It writes a
@@ -306,6 +317,50 @@ persistence baselines, quantile loss, and daylight quantile coverage. If the
 HTC `medium` partition rejects GPU requests, do not remove the GPU request and
 silently run the full pilot on CPU; send back the scheduler error so the
 partition/resource request can be adjusted.
+
+### Re-evaluate validation and make local figures
+
+The training run saved per-lead test metrics. To get matching per-lead
+validation metrics without repeating training, run the post-hoc evaluator on
+ARC using the saved best checkpoint:
+
+```bash
+cd "$HOME/src/PVNet"
+module load Python/3.12.3-GCCcore-13.3.0
+export PVNET_DATA_ROOT="$DATA/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+export PVNET_RUN_DIR="$PVNET_DATA_ROOT/scaleup_2020_june/model_runs/june_2020_top10_8h_20261204T110628Z"
+sbatch --export=ALL Luke-ARC/analysis/evaluate_june_2020_validation.sbatch
+```
+
+Check the evaluator log and Slurm exit status. It writes
+`validation_metrics.json` beside the existing `test_metrics.json`. From your
+Mac Terminal, copy just those compact reports and the GSP-name manifest into
+the tracked results folder (replace the SSH destination with the same ARC
+login host or alias you normally use):
+
+```bash
+RESULTS="Luke-ARC/results/june_2020_top10_8h_20261204T110628Z"
+mkdir -p "$RESULTS"
+REMOTE="mans5211@htc-login.arc.ox.ac.uk:/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/model_runs/june_2020_top10_8h_20261204T110628Z"
+scp "$REMOTE/test_metrics.json" "$RESULTS/"
+scp "$REMOTE/validation_metrics.json" "$RESULTS/"
+scp "$REMOTE/top10_gsp_manifest.json" "$RESULTS/"
+```
+
+If you connect through an SSH gateway, use the same SSH alias or `ProxyJump`
+configuration as your normal ARC connection. Then, from the Mac repository
+root, render four figures (overall and per-GSP for both validation and test)
+and the tidy lead-time CSV:
+
+```bash
+.venv/bin/python Luke-ARC/analysis/plot_june_2020_metrics.py "$RESULTS"
+```
+
+The figures compare p50 MAE with persistence for validation and test. Each
+shows the equal-weight mean across GSPs alongside individual GSP curves. The
+compact reports and figures are intentionally trackable here; the much larger
+data stores and checkpoint stay under `$DATA`.
 
 ## Storage and transfer
 

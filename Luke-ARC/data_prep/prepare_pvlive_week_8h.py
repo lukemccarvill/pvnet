@@ -12,7 +12,7 @@ import requests
 import xarray as xr
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 WEEK_START = pd.Timestamp("2020-06-21T00:00:00Z")
 WEEK_END = pd.Timestamp("2020-06-28T00:00:00Z")
 GSP_ID = 199

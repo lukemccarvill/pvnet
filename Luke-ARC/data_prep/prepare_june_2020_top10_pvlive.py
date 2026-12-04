@@ -26,7 +26,7 @@ JUNE_END = pd.Timestamp("2020-07-01T00:00:00Z")
 HISTORY_MINUTES = 120
 FORECAST_MINUTES = 480
 FREQUENCY = "30min"
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class NoCapacityAvailableError(RuntimeError):

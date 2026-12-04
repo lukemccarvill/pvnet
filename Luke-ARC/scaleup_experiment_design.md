@@ -1,7 +1,7 @@
 # PVNet scale-up experiment design
 
 **Status:** agreed pilot settings; first 8-hour coverage workflow prepared  
-**Updated:** 2 December 2026
+**Updated:** 4 December 2026
 
 This document records the run assumptions, how they compare with the repository
 reference and the completed plumbing smoke test, and the remaining decisions
@@ -56,7 +56,7 @@ forecast skill.
 | Quantiles | Seven: .02, .1, .25, .5, .75, .9, .98 | .1, .5, .9 | .1, .5, .9 |
 | PV-site encoder | Active in example | Disabled | Disabled |
 | Solar position | Enabled | Enabled, to +180 minutes | Enabled, to +480 minutes |
-| Training | Example model config, not a protocol | 3 CPU epochs; one-week chronological split | Coverage stage has no training; monthly protocol to be chosen after it passes |
+| Training | Example model config, not a protocol | 3 CPU epochs; one-week chronological split | Provisional June train/validation/test pipeline pilot; final protocol reserved for 2020–2021 |
 
 The repository example is a reference template, not proof of OCF's private
 operational checkpoint configuration. Its UKV channel mismatch (model says 2,
@@ -94,12 +94,12 @@ The new stage is deliberately isolated from the old 3-hour smoke artifacts:
 
 - `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`
 - `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml`
-- `Luke-ARC/prepare_ukv_week_8h_coverage.py` and
-  `Luke-ARC/prepare_ukv_week_8h_coverage.sbatch`
-- `Luke-ARC/prepare_pvlive_week_8h.py` and
-  `Luke-ARC/prepare_pvlive_week_8h.sbatch`
-- `Luke-ARC/check_2020_week_8h_coverage.py` and
-  `Luke-ARC/check_2020_week_8h_coverage.sbatch`
+- `Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.py` and
+  `Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.sbatch`
+- `Luke-ARC/data_prep/prepare_pvlive_week_8h.py` and
+  `Luke-ARC/data_prep/prepare_pvlive_week_8h.sbatch`
+- `Luke-ARC/validation/check_2020_week_8h_coverage.py` and
+  `Luke-ARC/validation/check_2020_week_8h_coverage.sbatch`
 
 UKV is rebuilt for the complete −120..+480-minute window and keeps all 17
 fields. The PV_Live helper fetches the additional future target values needed
@@ -117,16 +117,16 @@ satellite archive is public; PV_Live needs no credential.
 
 The June top-10 pilot workflow is now represented by:
 
-- `Luke-ARC/prepare_june_2020_top10_pvlive.py` and its Slurm wrapper: fetches
+- `Luke-ARC/data_prep/prepare_june_2020_top10_pvlive.py` and its Slurm wrapper: fetches
   latest available `capacity_mwp` for all GSPs, freezes the top-10 manifest,
   audits June target coverage, and writes a multi-location PV_Live Zarr.
-- `Luke-ARC/stage_satellite_june_top10.py` and its Slurm wrapper: stages June
+- `Luke-ARC/data_prep/stage_satellite_june_top10.py` and its Slurm wrapper: stages June
   non-HRV scans into a shared sparse spatial box containing the selected
   24×24 patches, preserving scan gaps.
-- `Luke-ARC/prepare_ukv_june_top10.py` and its Slurm wrapper: downloads each
+- `Luke-ARC/data_prep/prepare_ukv_june_top10.py` and its Slurm wrapper: downloads each
   UKV cycle once and writes all 17 source variables into a shared sparse box
   containing all ten 24×24 patches.
-- `Luke-ARC/check_june_2020_top10_coverage.py` and its Slurm wrapper: reports
+- `Luke-ARC/validation/check_june_2020_top10_coverage.py` and its Slurm wrapper: reports
   valid origins per GSP, checks representative samples across the month, and
   validates a multimodal batch without training.
 
@@ -154,8 +154,8 @@ run.
 ## June train/validation/test plumbing pilot
 
 The initial June top-10 training/evaluation runner is implemented in
-`Luke-ARC/train_june_2020_top10.py`, submitted with
-`Luke-ARC/train_june_2020_top10.sbatch`. It is explicitly a workflow pilot,
+`Luke-ARC/training/train_june_2020_top10.py`, submitted with
+`Luke-ARC/training/train_june_2020_top10.sbatch`. It is explicitly a workflow pilot,
 not the final 2020–2021 skill experiment.
 
 The provisional UTC origin windows are:
@@ -194,8 +194,9 @@ for the research question.
    8-hour purge at each boundary.
 2. Final 2020–2021 training protocol and HTC GPU/Slurm resources. The values
    above apply only to the June plumbing pilot.
-3. Latest-capacity ranking snapshot and selected IDs. The selector should
-   record endpoint and timestamp and freeze the ranking before data staging.
+3. The June pilot's top-10 selection is frozen in
+   `top10_gsp_latest_capacity.json`. Reconfirm the capacity snapshot and IDs
+   before the final 2020–2021 experiment.
 4. Whether to evaluate an all-17-UKV ablation later. It is intentionally not
    part of this first model run.
 
@@ -205,8 +206,10 @@ for the research question.
 |---|---|
 | Reference model / sampler | `configs.example/model/late_fusion.yaml`; `configs.example/datamodule/configuration/example_configuration.yaml` |
 | Local Luke-edited model / sampler | `configs/model/late_fusion.yaml`; `configs/datamodule/configuration/example_configuration.yaml` |
-| Historical 3-hour HTC smoke | `Luke-ARC/configs/late_fusion_3h_smoke.yaml`; `Luke-ARC/configs/sampler_2020_smoke.yaml`; `Luke-ARC/run_2020_week_smoke.py` |
+| Historical 3-hour HTC smoke | `Luke-ARC/configs/late_fusion_3h_smoke.yaml`; `Luke-ARC/configs/sampler_2020_smoke.yaml`; `Luke-ARC/training/run_2020_week_smoke.py` |
 | New 8-hour coverage config | `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`; `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml` |
-| New 8-hour single-GSP coverage jobs | `Luke-ARC/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/prepare_pvlive_week_8h.py`; `Luke-ARC/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
-| June top-10 pilot jobs | `Luke-ARC/prepare_june_2020_top10_pvlive.py`; `Luke-ARC/stage_satellite_june_top10.py`; `Luke-ARC/prepare_ukv_june_top10.py`; `Luke-ARC/check_june_2020_top10_coverage.py` and matching `.sbatch` files |
+| New 8-hour single-GSP coverage jobs | `Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/data_prep/prepare_pvlive_week_8h.py`; `Luke-ARC/validation/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
+| June top-10 pilot jobs | `Luke-ARC/data_prep/prepare_june_2020_top10_pvlive.py`; `Luke-ARC/data_prep/stage_satellite_june_top10.py`; `Luke-ARC/data_prep/prepare_ukv_june_top10.py`; `Luke-ARC/validation/check_june_2020_top10_coverage.py` and matching `.sbatch` files |
+| June pilot analysis | `Luke-ARC/analysis/evaluate_june_2020_validation.py`; `Luke-ARC/analysis/plot_june_2020_metrics.py`; compact outputs under `Luke-ARC/results/` |
+| ARC project organization | `environment/`, `data_prep/`, `validation/`, `training/`, `analysis/`, `configs/`, and `results/` under `Luke-ARC/` |
 | Solar feature path | `pvnet/models/base_model.py`; `pvnet/models/late_fusion/late_fusion.py`; `pvnet/utils.py` |

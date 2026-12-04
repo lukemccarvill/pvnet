@@ -14,6 +14,8 @@ notebooks/
 *.png
 *.pdf
 latest_logged_train_batch.png
+!Luke-ARC/results/
+!Luke-ARC/results/**
 
 # Do not ignore scorecard .html template
 !scripts/scorecard/scorecard_template.html

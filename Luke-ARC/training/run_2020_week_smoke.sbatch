@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=pvnet-ukv-top10-june
+#SBATCH --job-name=pvnet-week-smoke
 #SBATCH --partition=medium
 #SBATCH --time=24:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=24G
-#SBATCH --output=pvnet-ukv-top10-june-%j.out
+#SBATCH --mem=32G
+#SBATCH --output=pvnet-week-smoke-%j.out
 
 set -euo pipefail
 
@@ -15,10 +15,6 @@ if [[ -z "${PVNET_DATA_ROOT:-}" ]]; then
 fi
 if [[ -z "${PVNET_VENV:-}" || ! -x "${PVNET_VENV}/bin/python" ]]; then
     echo "Set PVNET_VENV to the prepared PVNet virtual environment before submitting." >&2
-    exit 2
-fi
-if [[ -z "${CEDA_TOKEN:-}" ]]; then
-    echo "CEDA_TOKEN was not exported to this job. See the secure submission instructions in Luke-ARC/README.md." >&2
     exit 2
 fi
 
@@ -32,4 +28,8 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/prepare_ukv_june_top10.py"
+RUN_ARGS=()
+if [[ "${PVNET_DIAGNOSE_ONLY:-0}" == "1" ]]; then
+    RUN_ARGS+=(--diagnose-only)
+fi
+"${PVNET_VENV}/bin/python" "$REPO_ROOT/Luke-ARC/training/run_2020_week_smoke.py" "${RUN_ARGS[@]}"

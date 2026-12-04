@@ -22,7 +22,7 @@ from ocf_data_sampler.torch_datasets.utils import (
 )
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
 PUBLIC_SATELLITE_ZARR = (
     "gs://public-datasets-eumetsat-solar-forecasting/satellite/"

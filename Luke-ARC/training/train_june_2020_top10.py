@@ -25,7 +25,7 @@ from pvnet.datamodule import PVNetDataModule, collate_fn
 from pvnet.utils import validate_batch_against_config
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup.yaml"
 DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
 SEED = 2727831
@@ -175,7 +175,7 @@ def test_metrics(model: Any, test_dataset: PVNetDataset, device: torch.device) -
         )
 
     batch_size = BATCH_SIZE
-    print(f"Evaluating held-out test set: {len(test_dataset)} samples", flush=True)
+    print(f"Evaluating dataset: {len(test_dataset)} samples", flush=True)
     for index in range(len(test_dataset)):
         sample = test_dataset[index]
         bucket = pending[shape_key(sample)]

@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=pvnet-sat-week
+#SBATCH --job-name=pvnet-ukv-8h-check
 #SBATCH --partition=medium
 #SBATCH --time=24:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
-#SBATCH --output=pvnet-sat-week-%j.out
+#SBATCH --output=pvnet-ukv-8h-check-%j.out
 
 set -euo pipefail
 
@@ -15,6 +15,10 @@ if [[ -z "${PVNET_DATA_ROOT:-}" ]]; then
 fi
 if [[ -z "${PVNET_VENV:-}" || ! -x "${PVNET_VENV}/bin/python" ]]; then
     echo "Set PVNET_VENV to the prepared PVNet virtual environment before submitting." >&2
+    exit 2
+fi
+if [[ -z "${CEDA_TOKEN:-}" ]]; then
+    echo "CEDA_TOKEN was not exported to this job. See the secure submission instructions in Luke-ARC/README.md." >&2
     exit 2
 fi
 
@@ -28,4 +32,4 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" "$REPO_ROOT/Luke-ARC/stage_satellite_week.py"
+"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.py"

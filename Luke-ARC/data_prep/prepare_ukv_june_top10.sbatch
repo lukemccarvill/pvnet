@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=pvnet-ukv-8h-check
+#SBATCH --job-name=pvnet-ukv-top10-june
 #SBATCH --partition=medium
 #SBATCH --time=24:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
-#SBATCH --output=pvnet-ukv-8h-check-%j.out
+#SBATCH --output=pvnet-ukv-top10-june-%j.out
 
 set -euo pipefail
 
@@ -32,4 +32,4 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/prepare_ukv_week_8h_coverage.py"
+"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/data_prep/prepare_ukv_june_top10.py"

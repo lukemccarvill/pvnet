@@ -1,9 +1,8 @@
-"""Download June 2020 UKV cycles once and crop one shared store for the frozen top 10 GSPs.
+"""Download, crop, and assemble the June 2020 GSP 199 UKV week on HTC.
 
-The job is restartable at cycle boundaries. Each retained cycle crop contains
-all 17 source variables in a shared grid box, with data populated only in the
-selected GSPs' 24x24 patches. Raw GRIBs are deleted only after a cycle crop is
-saved successfully.
+The job is restartable at cycle boundaries. Completed per-cycle crops are kept
+under ``$PVNET_DATA_ROOT/public_bucket_diagnostic/ukv_gsp199_20200621_week_h120_f120_cycles``;
+raw GRIBs are deleted only after their crop has been saved successfully.
 """
 
 from __future__ import annotations
@@ -24,12 +23,14 @@ import yaml
 from eccodes import codes_get, codes_grib_new_from_file, codes_release
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
-MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup.yaml"
-WEEK_START = pd.Timestamp("2020-06-01T00:00:00Z")
-WEEK_END = pd.Timestamp("2020-07-01T00:00:00Z")  # exclusive
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_smoke.yaml"
+MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_3h_smoke.yaml"
+WEEK_START = pd.Timestamp("2020-06-21T00:00:00Z")
+WEEK_END = pd.Timestamp("2020-06-28T00:00:00Z")  # exclusive
 SAMPLE_INTERVAL = pd.Timedelta(minutes=30)
+GSP_ID = 199
+GSP_NAME = "MELK_1"
 CYCLE_HOURS = 3
 WHOLESALES = (1, 2)
 CHANNEL_SOURCE = {
@@ -177,8 +178,8 @@ def load_configuration():
     with MODEL_CONFIG_PATH.open() as stream:
         model_cfg = yaml.safe_load(stream)["model"]
     ukv_cfg = data_cfg["nwp"]["ukv"]
-    if not set(ukv_cfg["channels"]).issubset(CHANNEL_SOURCE):
-        raise ValueError("Model-selected UKV channels are missing from the 17-channel source mapping.")
+    if list(ukv_cfg["channels"]) != list(CHANNEL_SOURCE):
+        raise ValueError("UKV channel list differs from the mapping used by this worker.")
     return data_cfg, model_cfg, ukv_cfg
 
 
@@ -193,10 +194,9 @@ def main() -> None:
     data_root = Path(data_root_text).expanduser()
     diagnostic_dir = data_root / "public_bucket_diagnostic"
     pilot_dir = diagnostic_dir / "ukv_20200621_06"
-    scaleup_dir = data_root / "scaleup_2020_june"
-    raw_dir = scaleup_dir / "ukv_top10_june_2020_raw"
-    crop_dir = scaleup_dir / "ukv_top10_june_2020_h120_f480_cycles"
-    zarr_path = scaleup_dir / "ukv_top10_june_2020_h120_f480_sampler.zarr"
+    raw_dir = diagnostic_dir / "ukv_20200621_28_raw"
+    crop_dir = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_cycles"
+    zarr_path = diagnostic_dir / "ukv_gsp199_20200621_week_h120_f120_sampler.zarr"
     for path in (raw_dir, crop_dir):
         path.mkdir(parents=True, exist_ok=True)
     if zarr_path.exists():
@@ -204,8 +204,8 @@ def main() -> None:
 
     data_cfg, model_cfg, ukv_cfg = load_configuration()
     sample_t0s = pd.date_range(WEEK_START, WEEK_END - SAMPLE_INTERVAL, freq=SAMPLE_INTERVAL)
-    if len(sample_t0s) != 1440:
-        raise ValueError(f"Expected 1,440 half-hour sample times; found {len(sample_t0s)}")
+    if len(sample_t0s) != 336:
+        raise ValueError(f"Expected 336 half-hour sample times; found {len(sample_t0s)}")
     nwp_step_minutes = int(ukv_cfg["time_resolution_minutes"])
     history_minutes = int(model_cfg["nwp_history_minutes"]["ukv"])
     forecast_minutes = int(model_cfg["nwp_forecast_minutes"]["ukv"])
@@ -233,43 +233,27 @@ def main() -> None:
     if not pilot_grib.is_file():
         raise FileNotFoundError(f"Missing verified pilot GRIB: {pilot_grib}")
     grid_info = read_grid_metadata(pilot_grib)
-    manifest_path = scaleup_dir / "top10_gsp_latest_capacity.json"
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f"Run the PV_Live selection step first: {manifest_path}")
-    manifest = __import__("json").loads(manifest_path.read_text())
-    selected_gsp_ids = [int(row["gsp_id"]) for row in manifest["selected_gsps"]]
-    if len(selected_gsp_ids) != 10 or len(set(selected_gsp_ids)) != 10:
-        raise ValueError(f"Expected 10 unique GSP IDs in {manifest_path}")
     locations_path = (
         Path(__import__("ocf_data_sampler").__file__).parent
         / "gsp_location_data_legacy_format" / "uk_gsp_locations_20250109.csv"
     )
     locations = pd.read_csv(locations_path, usecols=["gsp_id", "gsp_name", "x_osgb", "y_osgb"])
-    selected_locations = locations.loc[locations.gsp_id.isin(selected_gsp_ids)].copy()
-    if set(selected_locations.gsp_id.astype(int)) != set(selected_gsp_ids):
-        raise LookupError("One or more selected GSP IDs are missing from OCF's UKV location table.")
+    location = locations.loc[locations.gsp_id.eq(GSP_ID)]
+    if len(location) != 1 or location.iloc[0].gsp_name != GSP_NAME:
+        raise LookupError(f"Could not resolve GSP {GSP_ID} ({GSP_NAME}) from OCF location data.")
+    gsp_x, gsp_y = float(location.iloc[0].x_osgb), float(location.iloc[0].y_osgb)
     ukv_x = np.linspace(grid_info["x_first"], grid_info["x_last"], grid_info["nx"])
     ukv_y = np.linspace(grid_info["y_first"], grid_info["y_last"], grid_info["ny"])[::-1]
-    centers = {}
-    for row in selected_locations.itertuples(index=False):
-        centers[int(row.gsp_id)] = (
-            int(np.abs(ukv_x - float(row.x_osgb)).argmin()),
-            int(np.abs(ukv_y - float(row.y_osgb)).argmin()),
-        )
-    x_start = min(center[0] - 12 for center in centers.values())
-    x_stop = max(center[0] + 12 for center in centers.values())
-    y_start = min(center[1] - 12 for center in centers.values())
-    y_stop = max(center[1] + 12 for center in centers.values())
-    x_slice = slice(x_start, x_stop)
-    y_slice = slice(y_start, y_stop)
+    center_i = int(np.abs(ukv_x - gsp_x).argmin())
+    center_j = int(np.abs(ukv_y - gsp_y).argmin())
+    x_slice = slice(center_i - 12, center_i + 12)
+    y_slice = slice(center_j - 12, center_j + 12)
     if x_slice.start < 0 or y_slice.start < 0 or x_slice.stop > len(ukv_x) or y_slice.stop > len(ukv_y):
-        raise ValueError("The combined top-10 GSP crops extend beyond the UKV grid.")
+        raise ValueError("The GSP 199 24x24 crop extends beyond the UKV grid.")
     if not np.allclose(np.diff(ukv_x), 2000) or not np.allclose(np.diff(ukv_y), 2000):
         raise ValueError("Expected 2 km UKV grid spacing.")
 
-    print(f"Month: {WEEK_START} to {WEEK_END} UTC (end exclusive)", flush=True)
-    print(f"Frozen top-10 GSPs: {selected_gsp_ids}", flush=True)
-    print(f"Shared UKV grid box: {x_slice.stop - x_slice.start} x {y_slice.stop - y_slice.start} cells; each GSP retains a 24x24 patch", flush=True)
+    print(f"Week: {WEEK_START} to {WEEK_END} UTC (end exclusive)", flush=True)
     print(
         f"UKV model input window: {ukv_cfg['interval_start_minutes']} to "
         f"+{ukv_cfg['interval_end_minutes']} minutes; {nwp_length} steps at "
@@ -283,7 +267,7 @@ def main() -> None:
 
     crop_paths = []
     for cycle_number, init_time in enumerate(required_inits, start=1):
-        crop_path = crop_dir / f"ukv_top10_{init_time:%Y%m%dT%H%MZ}.nc"
+        crop_path = crop_dir / f"ukv_gsp199_{init_time:%Y%m%dT%H%MZ}.nc"
         crop_paths.append(crop_path)
         if crop_path.is_file() and crop_path.stat().st_size > 0:
             print(f"[{cycle_number}/{len(required_inits)}] Reusing {crop_path.name}", flush=True)
@@ -349,18 +333,7 @@ def main() -> None:
                         if values.shape != expected:
                             raise ValueError(f"Unexpected {source_var} shape in {grib_path.name}: {values.shape}; expected {expected}")
                         values = values.reshape(len(steps), grid_info["ny"], grid_info["nx"])[:, ::-1, :]
-                        mosaic = np.full(
-                            (len(steps), y_slice.stop - y_slice.start, x_slice.stop - x_slice.start),
-                            np.nan,
-                            dtype=np.float32,
-                        )
-                        for center_i, center_j in centers.values():
-                            source_y = slice(center_j - 12, center_j + 12)
-                            source_x = slice(center_i - 12, center_i + 12)
-                            target_y = slice(source_y.start - y_slice.start, source_y.stop - y_slice.start)
-                            target_x = slice(source_x.start - x_slice.start, source_x.stop - x_slice.start)
-                            mosaic[:, target_y, target_x] = values[:, source_y, source_x]
-                        values_by_channel[channel] = mosaic
+                        values_by_channel[channel] = values[:, y_slice, x_slice]
             finally:
                 for ds in groups:
                     ds.close()
@@ -399,38 +372,12 @@ def main() -> None:
     if temp_zarr.exists():
         print(f"Removing incomplete temporary Zarr; all cycle crops are checkpointed: {temp_zarr}", flush=True)
         shutil.rmtree(temp_zarr)
-    print("Assembling sampler Zarr from the 240 cycle checkpoints using Dask chunks.", flush=True)
-    cycle_datasets = [
-        xr.open_dataset(
-            path,
-            engine="h5netcdf",
-            chunks={"step": 1, "x": 128, "y": 128},
-        )
-        for path in crop_paths
-    ]
+    cycle_datasets = [xr.open_dataset(path, engine="h5netcdf") for path in crop_paths]
     try:
-        # All cycle crops are retained on disk; open them lazily and write
-        # bounded spatial/time chunks so assembly does not load the full month
-        # of broad sparse crops into memory at once.
-        week_ukv = xr.concat(
-            cycle_datasets,
-            dim="init_time",
-            join="outer",
-            data_vars="all",
-            coords="minimal",
-            compat="override",
-        ).sortby("init_time")
-        week_ukv = week_ukv.chunk(
-            {"init_time": 1, "step": 1, "variable": len(CHANNEL_SOURCE), "x": 128, "y": 128}
-        )
+        week_ukv = xr.concat(cycle_datasets, dim="init_time").sortby("init_time")
         week_ukv.to_zarr(
             temp_zarr, mode="w", consolidated=True, zarr_format=2,
-            encoding={
-                "UKV": {
-                    "_FillValue": np.nan,
-                    "chunks": (1, 1, len(CHANNEL_SOURCE), 128, 128),
-                }
-            },
+            encoding={"UKV": {"_FillValue": np.nan}},
         )
     except Exception:
         if temp_zarr.exists():
@@ -441,12 +388,7 @@ def main() -> None:
             dataset.close()
     temp_zarr.rename(zarr_path)
     print(f"Completed UKV sampler store: {zarr_path}", flush=True)
-    print(
-        f"Cycles/crops: {len(crop_paths)}; stored variables: {len(CHANNEL_SOURCE)}; "
-        f"model-selected variables: {len(ukv_cfg['channels'])}; "
-        f"shared sparse grid: {len(ukv_x[x_slice])} x {len(ukv_y[y_slice])}",
-        flush=True,
-    )
+    print(f"Cycles/crops: {len(crop_paths)}; variables: {len(CHANNEL_SOURCE)}; crop: 24x24", flush=True)
 
 
 if __name__ == "__main__":

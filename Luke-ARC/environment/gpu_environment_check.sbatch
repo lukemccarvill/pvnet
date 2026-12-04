@@ -20,5 +20,14 @@ if [[ ! -f "$PVNET_VENV/bin/activate" ]]; then
 fi
 
 source "$PVNET_VENV/bin/activate"
-cd "${SLURM_SUBMIT_DIR:?Submit this job from Luke-ARC}"
-python check_environment.py
+SUBMIT_DIR="${SLURM_SUBMIT_DIR:?Submit from the PVNet repository root}"
+if [[ -f "$SUBMIT_DIR/pyproject.toml" ]]; then
+    REPO_ROOT="$SUBMIT_DIR"
+elif [[ -f "$SUBMIT_DIR/../pyproject.toml" ]]; then
+    REPO_ROOT="$(cd "$SUBMIT_DIR/.." && pwd)"
+else
+    echo "Could not locate PVNet repository from SLURM_SUBMIT_DIR=$SUBMIT_DIR" >&2
+    exit 2
+fi
+cd "$REPO_ROOT"
+python "$REPO_ROOT/Luke-ARC/environment/check_environment.py"

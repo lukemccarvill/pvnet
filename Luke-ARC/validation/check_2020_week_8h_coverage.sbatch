@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=pvnet-pvlive-top10
+#SBATCH --job-name=pvnet-8h-coverage
 #SBATCH --partition=short
-#SBATCH --time=04:00:00
+#SBATCH --time=02:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
-#SBATCH --mem=8G
-#SBATCH --output=pvnet-pvlive-top10-%j.out
+#SBATCH --mem=12G
+#SBATCH --output=pvnet-8h-coverage-%j.out
 
 set -euo pipefail
 if [[ -z "${PVNET_DATA_ROOT:-}" || -z "${PVNET_VENV:-}" || ! -x "${PVNET_VENV}/bin/python" ]]; then
@@ -23,4 +23,4 @@ else
     exit 2
 fi
 cd "$REPO_ROOT"
-"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/prepare_june_2020_top10_pvlive.py"
+"${PVNET_VENV}/bin/python" -u "$REPO_ROOT/Luke-ARC/validation/check_2020_week_8h_coverage.py"
