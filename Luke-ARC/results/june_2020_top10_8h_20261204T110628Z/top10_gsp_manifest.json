@@ -1,0 +1,141 @@
+{
+  "created_utc": "2026-12-03T11:21:34.193996+00:00",
+  "ranking_api": "https://api.pvlive.uk/pvlive/api/v4/gsp_list",
+  "ranking_rule": "top 10 by latest finite positive capacity_mwp; queried no later than 48h before run with per-GSP fallback timestamps",
+  "ranking_run_time_utc": "2026-12-03T11:21:21.898627+00:00",
+  "gsp_count_ranked": 332,
+  "gsp_count_without_positive_capacity": 2,
+  "gsp_without_positive_capacity": [
+    {
+      "gsp_id": 92,
+      "gsp_name": "DUBE_P",
+      "reason": "DUBE_P: PV_Live returned no positive capacity_mwp for GSP 92 (DUBE_P) at any queried snapshot from 2026-12-01 through 2026-11-17."
+    },
+    {
+      "gsp_id": 151,
+      "gsp_name": "IMPK_1",
+      "reason": "IMPK_1: PV_Live returned no positive capacity_mwp for GSP 151 (IMPK_1) at any queried snapshot from 2026-12-01 through 2026-11-17."
+    }
+  ],
+  "full_ranking_csv": "/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/gsp_capacity_ranking_latest.csv",
+  "selected_gsps": [
+    {
+      "rank": 1,
+      "gsp_id": 199,
+      "gsp_name": "MELK_1",
+      "capacity_mwp": 664.959,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -2.0111474131830187,
+      "latitude": 51.34408719528973
+    },
+    {
+      "rank": 2,
+      "gsp_id": 197,
+      "gsp_name": "MANN_1",
+      "capacity_mwp": 585.198,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -1.9877359557998933,
+      "latitude": 50.89996124772234
+    },
+    {
+      "rank": 3,
+      "gsp_id": 245,
+      "gsp_name": "RAYL_1",
+      "capacity_mwp": 537.475,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": 0.7292465557411986,
+      "latitude": 51.71293581300967
+    },
+    {
+      "rank": 4,
+      "gsp_id": 324,
+      "gsp_name": "COWL_1",
+      "capacity_mwp": 531.254,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -1.2932122990884536,
+      "latitude": 51.74569976376411
+    },
+    {
+      "rank": 5,
+      "gsp_id": 202,
+      "gsp_name": "MITY_1",
+      "capacity_mwp": 529.746,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -1.7956019179806393,
+      "latitude": 51.67627491044984
+    },
+    {
+      "rank": 6,
+      "gsp_id": 38,
+      "gsp_name": "BRFO_1|CLT03",
+      "capacity_mwp": 526.326,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": 1.0659589329459165,
+      "latitude": 52.21698065591412
+    },
+    {
+      "rank": 7,
+      "gsp_id": 8,
+      "gsp_name": "ALVE1",
+      "capacity_mwp": 513.491,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -4.1109476244156795,
+      "latitude": 50.89356681822732
+    },
+    {
+      "rank": 8,
+      "gsp_id": 214,
+      "gsp_name": "NORM_1|SALL1",
+      "capacity_mwp": 500.066,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": 1.3167218480985339,
+      "latitude": 52.66951085082505
+    },
+    {
+      "rank": 9,
+      "gsp_id": 152,
+      "gsp_name": "INDQ1",
+      "capacity_mwp": 489.396,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -5.064097858773502,
+      "latitude": 50.31652943994642
+    },
+    {
+      "rank": 10,
+      "gsp_id": 281,
+      "gsp_name": "SWAN_1",
+      "capacity_mwp": 484.319,
+      "capacity_time_utc": "2026-12-01 11:00:00+00:00",
+      "capacity_api": "https://api.pvlive.uk",
+      "longitude": -4.07408409213413,
+      "latitude": 52.03145178574807
+    }
+  ],
+  "pvlive_api_sources": {
+    "199": "https://api.pvlive.uk",
+    "324": "https://api.pvlive.uk",
+    "245": "https://api.pvlive.uk",
+    "197": "https://api.pvlive.uk",
+    "202": "https://api.pvlive.uk",
+    "214": "https://api.pvlive.uk",
+    "8": "https://api.pvlive.uk",
+    "38": "https://api.pvlive.uk",
+    "152": "https://api.pvlive.uk",
+    "281": "https://api.pvlive.uk"
+  },
+  "month_start_utc": "2020-06-01 00:00:00+00:00",
+  "month_end_exclusive_utc": "2020-07-01 00:00:00+00:00",
+  "target_context_start_utc": "2020-05-31 22:00:00+00:00",
+  "target_context_end_utc": "2020-07-01 07:30:00+00:00",
+  "coverage_csv": "/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/top10_pvlive_june_2020_coverage.csv",
+  "generation_store": "/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/pvlive_top10_june_2020_h120_f480.zarr"
+}
