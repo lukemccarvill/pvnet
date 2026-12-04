@@ -399,12 +399,38 @@ def main() -> None:
     if temp_zarr.exists():
         print(f"Removing incomplete temporary Zarr; all cycle crops are checkpointed: {temp_zarr}", flush=True)
         shutil.rmtree(temp_zarr)
-    cycle_datasets = [xr.open_dataset(path, engine="h5netcdf") for path in crop_paths]
+    print("Assembling sampler Zarr from the 240 cycle checkpoints using Dask chunks.", flush=True)
+    cycle_datasets = [
+        xr.open_dataset(
+            path,
+            engine="h5netcdf",
+            chunks={"step": 1, "x": 128, "y": 128},
+        )
+        for path in crop_paths
+    ]
     try:
-        week_ukv = xr.concat(cycle_datasets, dim="init_time").sortby("init_time")
+        # All cycle crops are retained on disk; open them lazily and write
+        # bounded spatial/time chunks so assembly does not load the full month
+        # of broad sparse crops into memory at once.
+        week_ukv = xr.concat(
+            cycle_datasets,
+            dim="init_time",
+            join="outer",
+            data_vars="all",
+            coords="minimal",
+            compat="override",
+        ).sortby("init_time")
+        week_ukv = week_ukv.chunk(
+            {"init_time": 1, "step": 1, "variable": len(CHANNEL_SOURCE), "x": 128, "y": 128}
+        )
         week_ukv.to_zarr(
             temp_zarr, mode="w", consolidated=True, zarr_format=2,
-            encoding={"UKV": {"_FillValue": np.nan}},
+            encoding={
+                "UKV": {
+                    "_FillValue": np.nan,
+                    "chunks": (1, 1, len(CHANNEL_SOURCE), 128, 128),
+                }
+            },
         )
     except Exception:
         if temp_zarr.exists():

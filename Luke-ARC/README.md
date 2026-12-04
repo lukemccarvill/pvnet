@@ -251,8 +251,11 @@ Both jobs checkpoint their work and can be resubmitted after interruption; the
 satellite checkpoints are in `satellite_top10_june_2020_parts/` and UKV cycle
 crops are in `ukv_top10_june_2020_h120_f480_cycles/`. UKV input is much larger
 than the satellite archive reads, so expect a substantial transfer and monitor
-the logs. Submit the sampler coverage check only after the three final stores
-exist:
+the logs. Final UKV assembly reads the cycle crops in Dask-backed chunks to
+keep memory bounded. If assembly is interrupted after all 240 crops are
+written, resubmitting the same job reuses those crops and retries only the
+sampler-Zarr assembly. Submit the sampler coverage check only after the three
+final stores exist:
 
 ```bash
 sbatch Luke-ARC/check_june_2020_top10_coverage.sbatch
