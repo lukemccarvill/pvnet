@@ -1,0 +1,34 @@
+#!/bin/bash
+#SBATCH --job-name=pvnet-june-val
+#SBATCH --partition=short
+#SBATCH --time=02:00:00
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=24G
+#SBATCH --gres=gpu:1
+#SBATCH --output=pvnet-june-val-%j.out
+
+set -euo pipefail
+
+if [[ -z "${PVNET_DATA_ROOT:-}" || -z "${PVNET_VENV:-}" || ! -x "${PVNET_VENV}/bin/python" ]]; then
+    echo "Set PVNET_DATA_ROOT and PVNET_VENV before submitting." >&2
+    exit 2
+fi
+if [[ -z "${PVNET_RUN_DIR:-}" || ! -d "$PVNET_RUN_DIR" ]]; then
+    echo "Set PVNET_RUN_DIR to the completed June pilot run directory." >&2
+    exit 2
+fi
+
+SUBMIT_DIR="${SLURM_SUBMIT_DIR:?Submit from the PVNet repository root}"
+if [[ -f "$SUBMIT_DIR/pyproject.toml" ]]; then
+    REPO_ROOT="$SUBMIT_DIR"
+elif [[ -f "$SUBMIT_DIR/../pyproject.toml" ]]; then
+    REPO_ROOT="$(cd "$SUBMIT_DIR/.." && pwd)"
+else
+    echo "Could not locate PVNet repository from SLURM_SUBMIT_DIR=$SUBMIT_DIR" >&2
+    exit 2
+fi
+
+cd "$REPO_ROOT"
+export PYTHONUNBUFFERED=1
+"$PVNET_VENV/bin/python" -u "$REPO_ROOT/Luke-ARC/analysis/evaluate_june_2020_validation.py" "$PVNET_RUN_DIR"
