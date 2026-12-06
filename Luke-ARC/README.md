@@ -362,6 +362,44 @@ shows the equal-weight mean across GSPs alongside individual GSP curves. The
 compact reports and figures are intentionally trackable here; the much larger
 data stores and checkpoint stay under `$DATA`.
 
+### Export forecast traces and plot PV_Live comparisons
+
+To inspect individual forecasts, export validation and test traces from the
+same saved best-validation checkpoint. This does not retrain the model. After
+pulling the code on ARC, submit:
+
+```bash
+cd "$HOME/src/PVNet"
+module load Python/3.12.3-GCCcore-13.3.0
+export PVNET_DATA_ROOT="$DATA/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+export PVNET_RUN_DIR="$PVNET_DATA_ROOT/scaleup_2020_june/model_runs/june_2020_top10_8h_20261204T110628Z"
+sbatch --export=ALL Luke-ARC/analysis/export_june_2020_forecasts.sbatch
+```
+
+The job writes `forecast_traces.csv` and `forecast_traces_metadata.json` into
+the run directory. Each row is one GSP, forecast origin, and lead. The target
+and forecasts are in generation divided by the time-varying `capacity_mwp`
+(capacity fraction), matching the PVNet sampler/model scale; they are not MW.
+The export includes both validation and test origins and is expected to be a
+small tabular file compared with the underlying raster stores.
+
+Copy the two exports to the local results folder from your Mac Terminal:
+
+```bash
+RESULTS="Luke-ARC/results/june_2020_top10_8h_20261204T110628Z"
+REMOTE="mans5211@htc-login.arc.ox.ac.uk:/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/model_runs/june_2020_top10_8h_20261204T110628Z"
+scp "$REMOTE/forecast_traces.csv" "$RESULTS/"
+scp "$REMOTE/forecast_traces_metadata.json" "$RESULTS/"
+```
+
+Open `Luke-ARC/analysis/visualise_june_2020_forecast_traces.ipynb` locally and
+run all cells. The first plot cell lets you choose a GSP, test time window,
+and forecast origins; the remaining cells plot daylight p10–p90 coverage and
+interval width by lead and GSP. The notebook saves its figures beside the
+copied metrics. It needs only the local Python plotting dependencies, not the
+ARC environment or full input stores.
+
 ## Storage and transfer
 
 - Keep source code in the Git checkout; keep persistent datasets, crops, logs, and checkpoints under `$DATA`.
