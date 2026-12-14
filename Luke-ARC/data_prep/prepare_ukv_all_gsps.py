@@ -349,9 +349,27 @@ def main() -> None:
     if patch_manifest_path.exists():
         saved_manifest = pd.read_csv(patch_manifest_path)
         if not saved_manifest.equals(patch_manifest):
-            raise ValueError(
-                f"The saved GSP/grid manifest differs from the current OCF location table or UKV grid: "
-                f"{patch_manifest_path}. Use a new data root or resolve the location/grid change before reusing crops."
+            try:
+                # CSV float parsing can perturb projected coordinates by tiny
+                # round-off amounts. Compare values with a sub-micrometre
+                # tolerance while keeping integer indices and text exact.
+                pd.testing.assert_frame_equal(
+                    saved_manifest,
+                    patch_manifest,
+                    check_dtype=False,
+                    check_exact=False,
+                    rtol=0.0,
+                    atol=1e-6,
+                )
+            except AssertionError as exc:
+                raise ValueError(
+                    f"The saved GSP/grid manifest differs from the current OCF location table or UKV grid: "
+                    f"{patch_manifest_path}. Details: {exc}"
+                ) from exc
+            print(
+                "Saved GSP/grid manifest matches current locations and grid "
+                "within CSV float-rounding tolerance; reusing crop cache.",
+                flush=True,
             )
     else:
         patch_manifest.to_csv(patch_manifest_path, index=False)
