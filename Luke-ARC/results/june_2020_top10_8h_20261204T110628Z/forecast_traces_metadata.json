@@ -1,0 +1,22 @@
+{
+  "description": "Forecast traces from the saved best-validation checkpoint.",
+  "target_units": "PV_Live generation divided by time-varying capacity_mwp (capacity fraction)",
+  "quantiles": [
+    0.1,
+    0.5,
+    0.9
+  ],
+  "forecast_minutes": 480,
+  "row_count": 70880,
+  "splits": {
+    "validation": [
+      "2020-06-21 00:00:00",
+      "2020-06-25 15:30:00"
+    ],
+    "test": [
+      "2020-06-26 00:00:00",
+      "2020-06-30 15:30:00"
+    ]
+  },
+  "checkpoint": "/data/engs-battery-health/mans5211/pvnet/scaleup_2020_june/model_runs/june_2020_top10_8h_20261204T110628Z/checkpoints/best-epochepoch=10-stepstep=6468.ckpt"
+}
