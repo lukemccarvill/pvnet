@@ -22,6 +22,7 @@ import pandas as pd
 import requests
 import xarray as xr
 import yaml
+from dask.callbacks import Callback
 from eccodes import codes_get, codes_grib_new_from_file, codes_release
 
 
@@ -41,6 +42,36 @@ CHANNEL_SOURCE = {
     "si10": "si10", "wdir10": "wdir10", "prate": "prate", "hcct": "hcct",
     "cdcb": "cbh", "dpt": "dpt", "prmsl": "prmsl", "h": "h",
 }
+
+
+class DaskTaskProgress(Callback):
+    """Periodically report Dask task completion during the final Zarr write."""
+
+    def __init__(self, log_interval_seconds: float = 30.0) -> None:
+        super().__init__()
+        self.log_interval_seconds = log_interval_seconds
+
+    def _start(self, dsk) -> None:
+        self.total_tasks = len(dsk)
+        self.finished_tasks = 0
+        self.started_at = time.monotonic()
+        self.last_report_at = self.started_at
+        print(f"Zarr assembly Dask graph: {self.total_tasks:,} tasks", flush=True)
+
+    def _posttask(self, key, result, dsk, state, task_id) -> None:
+        self.finished_tasks += 1
+        now = time.monotonic()
+        if now - self.last_report_at < self.log_interval_seconds and self.finished_tasks < self.total_tasks:
+            return
+        percent = 100 * self.finished_tasks / max(self.total_tasks, 1)
+        elapsed = now - self.started_at
+        rate = self.finished_tasks / max(elapsed, 1e-9)
+        print(
+            f"Zarr assembly progress: {self.finished_tasks:,}/{self.total_tasks:,} tasks "
+            f"({percent:.1f}%); elapsed {elapsed / 60:.1f} min; {rate:.1f} tasks/s",
+            flush=True,
+        )
+        self.last_report_at = now
 
 
 def retry_delay(headers: dict[str, str], attempt: int) -> float:
@@ -479,7 +510,9 @@ def main() -> None:
         xr.open_dataset(
             path,
             engine="h5netcdf",
-            chunks={"step": 1, "x": 128, "y": 128},
+            # Align Dask reads with the NetCDF/HDF5 chunks on disk. The final
+            # Zarr write rechunks to the sampler layout below.
+            chunks="auto",
         )
         for path in crop_paths
     ]
@@ -498,15 +531,20 @@ def main() -> None:
         week_ukv = week_ukv.chunk(
             {"init_time": 1, "step": 1, "variable": len(CHANNEL_SOURCE), "x": 128, "y": 128}
         )
-        week_ukv.to_zarr(
-            temp_zarr, mode="w", consolidated=True, zarr_format=2,
-            encoding={
-                "UKV": {
-                    "_FillValue": np.nan,
-                    "chunks": (1, 1, len(CHANNEL_SOURCE), 128, 128),
-                }
-            },
-        )
+        with DaskTaskProgress():
+            week_ukv.to_zarr(
+                temp_zarr, mode="w", consolidated=True, zarr_format=2,
+                encoding={
+                    "UKV": {
+                        "_FillValue": np.nan,
+                        "chunks": (1, 1, len(CHANNEL_SOURCE), 128, 128),
+                    },
+                    # Three-hour init times are exact integer hours; encode them
+                    # in hours rather than fractional days.
+                    "init_time": {"units": "hours since 1970-01-01 00:00:00", "dtype": "int64"},
+                    "step": {"units": "hours", "dtype": "int64"},
+                },
+            )
     except Exception:
         if temp_zarr.exists():
             shutil.rmtree(temp_zarr)
