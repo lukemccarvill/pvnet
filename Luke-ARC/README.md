@@ -401,6 +401,76 @@ interval width by lead and GSP. The notebook saves its figures beside the
 copied metrics. It needs only the local Python plotting dependencies, not the
 ARC environment or full input stores.
 
+## One-week all-GSP UKV reusable-crop pilot
+
+`data_prep/prepare_ukv_all_gsps.py` is a restartable first benchmark for
+preparing UKV around every positive-ID GSP in OCF's bundled UKV location table.
+It defaults to 21–27 June 2020 (UTC), the same week already used for the
+single-GSP pipeline check. It downloads each 3-hour cycle's Wholesale 1 and 2
+once, retains all 17 mapped source variables, and saves a sparse union of
+32×32-pixel patches at every GSP location. The current model still selects
+only the six agreed UKV variables and its 24×24 crop can be taken from this
+buffered store. The rest of the rectangle spanning Great Britain is left as
+missing values; this is not a dense GB raster. GSP ID 0, the aggregate entry,
+is excluded.
+
+The default week needs 56 cycles / 112 GRIB files, roughly 28 GB of source
+transfer based on the files used in the earlier pilot. Actual sizes and total
+runtime will be reported in the job log. The first all-GSP run benchmarks both
+the retained-grid fraction and the final Zarr size before any two-year job is
+submitted. It does not train a model or fetch PV_Live or satellite data.
+
+The pilot writes a period-specific sampler store alongside shared caches:
+
+```text
+$PVNET_DATA_ROOT/scaleup_2020_2021_ukv_all_gsps/
+  gsp_patch_manifest_32px.csv
+  raw/
+  cycles_32px/
+  20200621T0000Z_20200628T0000Z/
+    ukv_all_gsps_32px_h120_f480_sampler.zarr/
+    run_manifest.json
+```
+
+`gsp_patch_manifest_32px.csv` records locations and exact crop indices; the
+period's `run_manifest.json` records fields, spatial footprint, and output
+size. Cycle crops and unfinished raw downloads are shared across periods, so
+adjacent monthly jobs reuse UKV source files instead of downloading the same
+cycle again. Each monthly sampler Zarr may repeat the few boundary cycles it
+needs. Completed cycle crops are reused after interruption; downloaded GRIBs
+are deleted only once their crop has been saved. The final Zarr is never
+overwritten. Keep the shared cycle cache with its GSP location manifest: its
+saved footprints support re-cropping any included GSP at up to 32×32. A GSP
+outside the bundled location table or a patch larger than 32×32 needs a new
+source-processing pass.
+
+Run date-window jobs sequentially: they intentionally share the cycle-crop and
+partial-download directories, and simultaneous overlapping jobs could write
+the same cycle checkpoint at once.
+
+Push these files, pull them on HTC, then submit from the PVNet repository root:
+
+```bash
+cd "$HOME/src/PVNet"
+module load Python/3.12.3-GCCcore-13.3.0
+export PVNET_DATA_ROOT="$DATA/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+read -r -s -p "CEDA bearer token: " CEDA_TOKEN
+printf '\n'
+export CEDA_TOKEN
+sbatch --export=ALL Luke-ARC/data_prep/prepare_ukv_all_gsps.sbatch
+unset CEDA_TOKEN
+```
+
+The default is the one-week benchmark. It re-downloads that week's UKV cycles
+for the all-GSP crops; the earlier top-10 cycle crops cannot supply pixels for
+the additional GSPs, and their raw GRIBs were removed after processing. For
+another period, set
+`UKV_START_UTC` and `UKV_END_UTC` as UTC ISO timestamps before `sbatch`; the
+end is exclusive. Submit month-sized periods as separate jobs after reviewing
+the pilot's storage and runtime. Follow progress with
+`tail -f pvnet-ukv-all-gsp-<job-id>.out` and check final status with `sacct`.
+
 ## Storage and transfer
 
 - Keep source code in the Git checkout; keep persistent datasets, crops, logs, and checkpoints under `$DATA`.

@@ -187,6 +187,26 @@ This pilot split and training schedule are provisional. The final 2020–2021
 experiment still needs a longer chronological split and a protocol appropriate
 for the research question.
 
+## All-GSP reusable UKV crop benchmark
+
+The next UKV preparation step is a one-week benchmark for every positive-ID
+location in OCF's bundled UKV GSP table. It uses 32×32 UKV patches on the native
+2 km grid, preserving all 17 mapped source fields while the current model
+continues to read only the six agreed variables and its 24×24 crop. A shared
+grid rectangle provides coordinates for the sampler, but pixels outside the
+union of the saved GSP patches remain missing. No UKV patches are staged around
+MIDAS sites at this point; the planned sensor-input comparison adds station GHI
+observations while keeping the baseline's NWP locations fixed at GSPs.
+
+The first pilot defaults to 21–27 June 2020. It measures the sparse-footprint
+density, processed-store size, and runtime before any multi-month or two-year
+acquisition. Each cycle's wholesale GRIBs are fetched once; raw downloads and
+restartable per-cycle crops are shared across date-window jobs, while each
+period gets its own sampler Zarr. The shared GSP-to-grid-index manifest lets
+locations already included be recropped up to 32×32 without another CEDA
+request. This does not provide pixels for GSPs absent from the location table
+or for patches larger than the stored 32×32 neighborhoods.
+
 ## Decisions still open after the coverage check
 
 1. Final 2020–2021 train/validation/test date blocks. A candidate is train in
@@ -210,6 +230,7 @@ for the research question.
 | New 8-hour coverage config | `Luke-ARC/configs/late_fusion_8h_scaleup.yaml`; `Luke-ARC/configs/sampler_2020_8h_scaleup.yaml` |
 | New 8-hour single-GSP coverage jobs | `Luke-ARC/data_prep/prepare_ukv_week_8h_coverage.py`; `Luke-ARC/data_prep/prepare_pvlive_week_8h.py`; `Luke-ARC/validation/check_2020_week_8h_coverage.py` and matching `.sbatch` files |
 | June top-10 pilot jobs | `Luke-ARC/data_prep/prepare_june_2020_top10_pvlive.py`; `Luke-ARC/data_prep/stage_satellite_june_top10.py`; `Luke-ARC/data_prep/prepare_ukv_june_top10.py`; `Luke-ARC/validation/check_june_2020_top10_coverage.py` and matching `.sbatch` files |
+| All-GSP UKV reusable-crop pilot | `Luke-ARC/data_prep/prepare_ukv_all_gsps.py` and `prepare_ukv_all_gsps.sbatch` |
 | June pilot analysis | `Luke-ARC/analysis/evaluate_june_2020_validation.py`; `Luke-ARC/analysis/plot_june_2020_metrics.py`; compact outputs under `Luke-ARC/results/` |
 | ARC project organization | `environment/`, `data_prep/`, `validation/`, `training/`, `analysis/`, `configs/`, and `results/` under `Luke-ARC/` |
 | Solar feature path | `pvnet/models/base_model.py`; `pvnet/models/late_fusion/late_fusion.py`; `pvnet/utils.py` |
