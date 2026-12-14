@@ -38,9 +38,12 @@ def main() -> None:
     gsp_ids = [int(row["gsp_id"]) for row in selected]
     if len(gsp_ids) != 10:
         raise ValueError(f"Expected 10 GSPs in {manifest_path}; got {gsp_ids}")
+    default_ukv_path = output_dir / "ukv_top10_june_2020_h120_f480_sampler.zarr"
+    ukv_path_text = os.environ.get("PVNET_UKV_STORE", "").strip()
+    ukv_path = Path(ukv_path_text).expanduser() if ukv_path_text else default_ukv_path
     paths = {
         "satellite": output_dir / "satellite_top10_june_2020_public_sampler.zarr",
-        "ukv": output_dir / "ukv_top10_june_2020_h120_f480_sampler.zarr",
+        "ukv": ukv_path,
         "generation": output_dir / "pvlive_top10_june_2020_h120_f480.zarr",
     }
     missing = [f"{name}: {path}" for name, path in paths.items() if not path.exists()]
@@ -53,7 +56,13 @@ def main() -> None:
     inputs["satellite"]["zarr_path"] = str(paths["satellite"].resolve())
     inputs["nwp"]["ukv"]["zarr_path"] = str(paths["ukv"].resolve())
     inputs["generation"]["zarr_path"] = str(paths["generation"].resolve())
-    runtime_config = output_dir / "sampler_top10_june_2020_runtime.yaml"
+    using_shared_all_gsp_ukv = bool(ukv_path_text)
+    runtime_config_name = (
+        "sampler_top10_june_2020_runtime_shared_all_gsp_ukv.yaml"
+        if using_shared_all_gsp_ukv
+        else "sampler_top10_june_2020_runtime.yaml"
+    )
+    runtime_config = output_dir / runtime_config_name
     runtime_config.write_text(yaml.safe_dump(config, sort_keys=False))
 
     first_origin = MONTH_START.tz_convert(None)
@@ -137,9 +146,14 @@ def main() -> None:
     lightning_model = instantiate(model_cfg)
     batch = collate_fn([batch_sample_by_gsp[gid] for gid in gsp_ids])
     validate_batch_against_config(batch, lightning_model.model)
-    report_path = output_dir / "top10_june_2020_sampler_coverage.json"
+    report_path = output_dir / (
+        "top10_june_2020_shared_all_gsp_ukv_sampler_coverage.json"
+        if using_shared_all_gsp_ukv
+        else "top10_june_2020_sampler_coverage.json"
+    )
     report = {
         "selected_gsp_ids": gsp_ids,
+        "ukv_store": str(paths["ukv"]),
         "requested_origins_per_gsp": 1440,
         "valid_origins_by_gsp": {str(int(gid)): int(count) for gid, count in counts.items()},
         "representative_shapes": {name: [list(shape) for shape in sorted(shapes)] for name, shapes in observed.items()},
