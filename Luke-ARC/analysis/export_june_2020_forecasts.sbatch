@@ -5,7 +5,6 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
-#SBATCH --gres=gpu:1
 #SBATCH --output=pvnet-june-traces-%j.out
 
 set -euo pipefail
@@ -32,4 +31,7 @@ fi
 cd "$REPO_ROOT"
 export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
+# This is a post-training export. Force CPU to avoid CUDA 13 / older GPU
+# architecture incompatibilities on nodes such as those with Quadro RTX 8000.
+export CUDA_VISIBLE_DEVICES=""
 "$PVNET_VENV/bin/python" -u "$REPO_ROOT/Luke-ARC/analysis/export_june_2020_forecasts.py" "$PVNET_RUN_DIR"

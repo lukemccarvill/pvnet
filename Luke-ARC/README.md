@@ -365,8 +365,9 @@ data stores and checkpoint stay under `$DATA`.
 ### Export forecast traces and plot PV_Live comparisons
 
 To inspect individual forecasts, export validation and test traces from the
-same saved best-validation checkpoint. This does not retrain the model. After
-pulling the code on ARC, submit:
+same saved best-validation checkpoint. This does not retrain the model. The
+export job uses CPU, so it avoids CUDA/GPU architecture compatibility issues.
+After pulling the code on ARC, submit:
 
 ```bash
 cd "$HOME/src/PVNet"
