@@ -1,3 +1,5 @@
+*(this handoff was from the morning of 15 December 2026, so may be out-of-date; the other `.md` files are generally more frequently updated)*
+
 # Codex handoff: PVNet on ARC
 
 Read this first when continuing the PVNet/ARC work in a new Codex session. The
@@ -23,9 +25,12 @@ skill.
 
 ## Current user-reported status
 
-As of 15 December 2026, the user reports that the July 2020 all-GSP UKV job is
-near the final Zarr assembly stage and the August job is queued. Verify those
-states from the user's next update; the job IDs were not provided here. Earlier,
+As of 15 December 2026, the user reports that the July and August 2020 all-GSP
+UKV jobs finished. August assembled 248/248 cycles with no missing cycles;
+the final sparse sampler Zarr is 7.84 GB under
+`scaleup_2020_2021_ukv_all_gsps/20200801T0000Z_20200901T0000Z/`. August
+PV_Live coverage is complete for the frozen top 10, and the four-source time
+audit retains 1,487/1,488 origins per GSP. Earlier,
 the July job stopped on a genuine archive gap: neither Wholesale1 nor
 Wholesale2 exists at CEDA for the 2020-07-29 03:00 UTC cycle. The user also
 suspected additional missing cycles on 30 July.
@@ -105,8 +110,9 @@ mid-experiment.
   `Luke-ARC/validation/audit_midas_rss_gsp_overlap.py` performs a preliminary
   join with RSS and the frozen top-10 pilot GSPs. Before preparing model inputs,
   verify exact irradiance field, quality flags, station metadata, time zone/DST
-  handling, duplicates, and gaps. UKV/PV_Live per-origin coverage is still to
-  be joined. Limit downloads to stations/years needed.
+  handling, duplicates, and gaps. Current origin masks establish temporal
+  availability only; station distance is descriptive, not an eligibility
+  filter. Limit downloads to stations/years needed.
 - **AWS Met Office land observations:** public and useful for a recent-week
   ingestion sanity check, but a rolling seven-day feed; it does not provide the
   2020–2021 history needed for the main experiment.
@@ -123,48 +129,36 @@ scale-up.
 
 ## Immediate work plan
 
-1. **Keep monthly UKV jobs sequential.** The user reports July finished and
-   August is running. After August, inspect `missing_cycles.csv`,
-   `run_manifest.json`, final Zarr existence/size, and crop-cache progress.
-2. **Complete the MIDAS 2020–2021 audit locally.** Continue the existing notebook:
-   summarize usable hourly GHI by station and month, QC pass rates, longest
-   gaps, and overlap with PV_Live/model sample times. Identify which stations
-   are useful for the selected GSPs. Keep the AWS check separate as a recent
-   ingestion demonstration.
-3. **Join data availability before choosing dates.** Combine hourly MIDAS
-   station QC/coverage with RSS usable origins and actual UKV/PV_Live coverage
-   for the fixed GSP cohort. Choose common periods and split boundaries only
-   from those summaries, with at least an 8-hour forecast embargo. The RSS
-   audit script is `Luke-ARC/validation/audit_satellite_time_coverage.py`.
-   The June four-source join is complete (1,432/1,440 origins per GSP). For
-   July, prepare the frozen-cohort PV_Live store with
-   `Luke-ARC/data_prep/prepare_pvlive_top10_month.py --month 2020-07`, then run
-   `Luke-ARC/validation/audit_ukv_pvlive_origin_masks.py` against July's UKV
-   store. Repeat by month as the remaining UKV stores finish.
-4. **Stage a bounded RSS crop pilot only after dates/cohort are confirmed.**
-   Match UKV's all-GSP
-   sparse footprint and 32x32 buffer, keep the 11 channels and native satellite
-   grid/coordinates, checkpoint in bounded batches, preserve missing scans,
-   and record a run manifest. Start with one month and measure read time/storage
-   before launching two years. The satellite grid differs from UKV's grid; do
-   not pretend they are pixel-aligned.
-5. **Keep 15-minute MSG as a contingency.** Do not include MSG in the paired
-   baseline/irradiance experiment now. If the common-period audit shows RSS
-   gaps make the proposed temporal split infeasible, first verify EUMETSAT
-   access/licensing and process a short 0° MSG sample as a separate sensitivity
-   pipeline. Never interpolate across origins using imagery unavailable at the
-   stated forecast issue time.
-6. **Run a matched longer baseline first**, then the sparse-irradiance model on
-   the exact same origins and splits. Track per-lead and per-GSP MAE/MSE,
-   quantile loss and calibration, and meaningful baseline comparisons. Save
-   compact metrics/figures in Git; keep raw stores/checkpoints under `$DATA`.
+1. **Stage satellite for July, then August, for the frozen top 10.** Copy
+   `data_prep/stage_satellite_top10_month.py` and its `.sbatch` wrapper to ARC.
+   Submit July first, inspect its manifest, scan gaps, runtime, and storage, then
+   submit August. Keep RSS gaps; do not interpolate missing scans.
+2. **Validate actual raster samples.** The June–August joined time masks retain
+   4,345/4,416 candidate origins per GSP (June 1,432/1,440; July 1,426/1,488;
+   August 1,487/1,488). These are time-availability results, not pixel-value
+   checks. Check finite values and timestamps in satellite and UKV windows,
+   especially around known missing-source periods.
+3. **Freeze the three-month pilot origins and split manifest.** Use June for
+   training, July for validation, and August for test as a plumbing pilot,
+   subject to raster checks and an 8-hour forecast embargo at boundaries. Keep
+   the GSP cohort fixed at the current top 10 for this comparison.
+4. **Build the multi-month baseline and trace export.** Train on the common
+   June–July–August origins, select the checkpoint on July, and evaluate August
+   once. Save validation/test predictions and compare p10/p50/p90 against
+   PV_Live over time, per GSP. The June baseline remains a workflow reference.
+5. **Settle MIDAS input semantics, then implement the paired model.** Confirm
+   field/QC/time-zone/station metadata rules and construct station values,
+   coordinates, age, and availability masks without future information. Train
+   with the exact baseline origins, splits, and settings plus MIDAS.
+6. **Expand only after the top-10 paired workflow is sound.** Consider a frozen
+   top-20 or top-50 sensitivity cohort, then larger if data/storage and spatial
+   coverage support it. Station distance remains descriptive, not a filter.
+7. **Keep 15-minute MSG as a contingency.** Do not add it unless RSS gaps
+   materially constrain the usable split; assess access and alignment
+   separately first.
 
-Practical suggestion while the UKV jobs run: prioritize the MIDAS 2021 overlap
-audit and the full-year satellite time-index audit. In parallel, specify the
-satellite staging script, but do not launch a very large transfer until a
-one-month pilot demonstrates its actual I/O and storage cost. UKV source
-downloads are the long pole; after the monthly stages, the shared cycle cache
-should make reassembly/re-cropping for already-included GSPs much cheaper.
+The satellite grid differs from UKV's grid; preserve its own native coordinates.
+The all-GSP UKV cache remains sparse at each GSP patch.
 
 ## Key files to read first
 

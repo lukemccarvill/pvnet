@@ -73,6 +73,54 @@ at that time; it does not claim that a particular station is useful for each
 GSP. Keep distance descriptive for later spatial/result analysis, not as a
 coverage filter.
 
+The July 2020 join is also complete: PV_Live returned complete timestamps and
+generation for all ten GSPs over the context window; UKV has 1,429/1,488 valid
+origins, RSS has 1,485/1,488, and the four-source intersection has 1,426/1,488
+origins per GSP. MIDAS is temporally available at all origins under the current
+global-station rule. The July audit therefore points to UKV as the main
+availability constraint. The July `missing_cycles.csv` confirms ten
+consecutive unavailable 3-hour initializations from 2020-07-29 03:00 through
+2020-07-30 06:00 UTC; the recorded missing Wholesale1 files make those cycles
+unusable. This explains the single 59-origin UKV gap from July 29 09:30 through
+July 30 14:30. Treat it as an archive gap; do not repeatedly resubmit the
+permanently missing CEDA files or interpolate UKV. Keep the same four-source
+valid origins in both paired models.
+
+The user reports that the August 2020 all-GSP UKV Zarr assembly has now
+finished: 248/248 cycles were available, no cycles were missing, and the final
+sparse store is 7.84 GB. August PV_Live preparation and the four-source audit
+also completed: PV_Live and UKV cover all 1,488 candidate origins, RSS covers
+1,487, and the four-source intersection has 1,487 origins per GSP.
+
+Across June–August, the preliminary source masks therefore yield 4,345 of
+4,416 candidate origins per GSP (98.4%). The dropped origins are eight in June,
+62 in July, and one in August; July's ten missing UKV cycles account for 59
+losses. These monthly counts establish a promising split candidate, subject to
+satellite raster staging, actual sample-value checks, and implementing the
+MIDAS model input.
+
+This establishes **time coverage**, not training readiness for June–August.
+Only June RSS imagery has been staged for the frozen top 10 so far; the July
+and August imagery still needs the monthly staging script. The MIDAS input
+modality and paired baseline/augmented runner are also not implemented. The
+current June trainer is month-specific, so a multi-month store/config and
+actual raster-value checks are needed before the three-month plumbing pilot.
+
+The recommended plumbing split is June train, July validation, and August test,
+with an 8-hour embargo at split boundaries and one frozen common-origin list
+for both models. The heldout August predictions should be exported as time
+series with p10/p50/p90 beside PV_Live generation, per GSP. This is a workflow
+check, not a research-grade seasonal skill estimate.
+
+The next data-preparation step is to run
+`Luke-ARC/data_prep/stage_satellite_top10_month.py` through its Slurm wrapper,
+July first and August after checking July runtime, storage, scan gaps, and
+manifest. The script keeps the source's 11 non-HRV channels, stages sparse
+24x24 native-grid crops around the frozen GSP locations, and records missing
+scans as gaps. It does not fill RSS outages. Do not expand beyond the frozen
+top 10 until the paired pilot works; a frozen top-20/50 sensitivity cohort can
+follow.
+
 The two scripts provide the next audit stage:
 
 - Run `audit_midas_rss_gsp_overlap.py` locally after the MIDAS cache and RSS
