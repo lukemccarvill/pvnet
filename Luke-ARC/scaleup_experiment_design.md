@@ -62,12 +62,16 @@ An earlier draft used a 50-km filter and is superseded; do not interpret its
 counts as the agreed overlap screen.
 
 These are screening results, not final usable training counts. The one-hour
-as-of rule is provisional; MIDAS quality
-flags and exact interval/time-zone semantics still need interpretation. The
-join does not include UKV or PV_Live validity. Before selecting splits, audit
-those two sources on the same half-hour origin grid and intersect all four
-masks for each fixed GSP. Keep all coverage thresholds and exclusions explicit
-in the resulting split manifest.
+as-of rule is provisional; MIDAS quality flags and exact interval/time-zone
+semantics still need interpretation. The preliminary June 2020 four-source
+join is now complete for the frozen top 10: all 1,440 candidate half-hour
+origins have UKV, PV_Live target-window, and MIDAS temporal availability, while
+1,432 have the complete seven-frame RSS context. Thus the current intersection
+is 1,432 origins per GSP (14,320 GSP-origin pairs). MIDAS validity is based on
+any station in the cached UK-wide set, so it says that some GHI is available
+at that time; it does not claim that a particular station is useful for each
+GSP. Keep distance descriptive for later spatial/result analysis, not as a
+coverage filter.
 
 The two scripts provide the next audit stage:
 
@@ -80,11 +84,17 @@ The two scripts provide the next audit stage:
   staleness/dropout and for the full PV_Live history/forecast target window.
   RSS and MIDAS masks are joined on the same half-hour `t0` grid; no satellite
   raster needs to be staged for this check.
-- The June top-10 PV_Live store already exists, so June can be checked once the
-  matching June all-GSP UKV store is available. For other months, first prepare
-  matching PV_Live stores for the frozen GSP IDs. This audit reads coordinates
-  and time metadata, not raster values. Review per-GSP CSV masks and summaries;
-  do not choose split dates from monthly averages alone.
+- The June join has passed. For the next month, prepare or confirm a PV_Live
+  store for the same frozen GSP IDs, then audit July against the completed July
+  all-GSP UKV store. Repeat month by month as August and later stores finish.
+  This audit reads coordinates and time metadata, not raster values. Review
+  per-GSP CSV masks and summaries; do not choose split dates from monthly
+  averages alone.
+- `Luke-ARC/data_prep/prepare_pvlive_top10_month.py --month YYYY-MM` builds
+  those month stores from the existing frozen manifest. It checkpoints the
+  per-GSP API responses, so an interrupted run can resume without silently
+  changing the cohort. July 2020 output is under
+  `$PVNET_DATA_ROOT/scaleup_2020_pvlive/2020_07/`.
 
 ## Agreed choices
 

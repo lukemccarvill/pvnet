@@ -136,6 +136,11 @@ scale-up.
    for the fixed GSP cohort. Choose common periods and split boundaries only
    from those summaries, with at least an 8-hour forecast embargo. The RSS
    audit script is `Luke-ARC/validation/audit_satellite_time_coverage.py`.
+   The June four-source join is complete (1,432/1,440 origins per GSP). For
+   July, prepare the frozen-cohort PV_Live store with
+   `Luke-ARC/data_prep/prepare_pvlive_top10_month.py --month 2020-07`, then run
+   `Luke-ARC/validation/audit_ukv_pvlive_origin_masks.py` against July's UKV
+   store. Repeat by month as the remaining UKV stores finish.
 4. **Stage a bounded RSS crop pilot only after dates/cohort are confirmed.**
    Match UKV's all-GSP
    sparse footprint and 32x32 buffer, keep the 11 channels and native satellite
