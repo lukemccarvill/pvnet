@@ -1,7 +1,7 @@
 # PVNet scale-up experiment design
 
 **Status:** agreed pilot settings; first 8-hour coverage workflow prepared  
-**Updated:** 4 December 2026
+**Updated:** 15 December 2026
 
 This document records the run assumptions, how they compare with the repository
 reference and the completed plumbing smoke test, and the remaining decisions
@@ -16,6 +16,34 @@ input should be the intended experimental difference.
 
 The first one-month run is a data and compute pilot, not a robust estimate of
 forecast skill.
+
+## Satellite gaps and operational fallback decision
+
+The local RSS time-coordinate audit (`Luke-ARC/validation/audit_satellite_time_coverage.py`)
+found annual scan coverage of 92.29% in 2020 and 83.93% in 2021. Most losses
+come from long archive outages (late January/early February 2020, February to
+early March 2021, and November to early December 2021); many other months have
+near-complete coverage. The detailed machine-local reports are written under
+`Luke/data/to_gitignore/satellite_audit/` and are intentionally not tracked.
+
+The user recalls that Peter described current RSS latency as approximately
+five minutes in a 2026 meeting. This is a user-reported operational update, not
+independently verified here; the public 2022 OCF report described much longer
+latency. The archived `uk-pvnet-app` README documents checks for 5-minute and
+15-minute data, a 5% NaN threshold, interpolation of gaps up to 15 minutes, and
+NaN padding for the newest timestamps within model delay. That precedent does
+not by itself establish that retrospective interpolation is valid for this
+experiment: any interpolated frame must have been available by the forecast
+issue time.
+
+**Decision:** treat missing 5-minute RSS scans as gaps in the main paired
+baseline/irradiance experiment. Do not add 15-minute MSG 0° imagery or fill RSS
+gaps for now. First select common origins from actual MIDAS, RSS, UKV, and
+PV_Live overlap. If the long RSS outages materially constrain a viable
+train/validation/test split, evaluate MSG as a separate, explicitly documented
+fallback or sensitivity analysis after confirming EUMETSAT access, licensing,
+processing, and temporal alignment. Keep the satellite inputs and valid origins
+identical between the paired models.
 
 ## Agreed choices
 

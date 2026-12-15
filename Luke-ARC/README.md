@@ -3,6 +3,9 @@
 
 # PVNet on Oxford ARC HTC
 
+For a fresh Codex session, start with [`AGENT_ONBOARDING.md`](AGENT_ONBOARDING.md)
+for the research objective, current run status, decisions, and recommended next steps.
+
 This directory contains the ARC workflow, grouped by purpose:
 
 - `environment/`: environment and GPU preflight
