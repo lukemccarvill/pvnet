@@ -30,7 +30,9 @@ UKV jobs finished. August assembled 248/248 cycles with no missing cycles;
 the final sparse sampler Zarr is 7.84 GB under
 `scaleup_2020_2021_ukv_all_gsps/20200801T0000Z_20200901T0000Z/`. August
 PV_Live coverage is complete for the frozen top 10, and the four-source time
-audit retains 1,487/1,488 origins per GSP. Earlier,
+audit retains 1,487/1,488 origins per GSP. July and August satellite staging
+also completed: July has 8,923/8,929 scans (965 MB), and August has
+8,928/8,929 scans (975 MB). Earlier,
 the July job stopped on a genuine archive gap: neither Wholesale1 nor
 Wholesale2 exists at CEDA for the 2020-07-29 03:00 UTC cycle. The user also
 suspected additional missing cycles on 30 July.
@@ -129,15 +131,17 @@ scale-up.
 
 ## Immediate work plan
 
-1. **Stage satellite for July, then August, for the frozen top 10.** Copy
-   `data_prep/stage_satellite_top10_month.py` and its `.sbatch` wrapper to ARC.
-   Submit July first, inspect its manifest, scan gaps, runtime, and storage, then
-   submit August. Keep RSS gaps; do not interpolate missing scans.
-2. **Validate actual raster samples.** The June–August joined time masks retain
+1. **Validate staged inputs with the real sampler.** Run
+   `Luke-ARC/validation/check_top10_month_raster_values.py` through its Slurm
+   wrapper for June–August. It reports sampler-valid origins and finite-value
+   fractions in representative inputs per GSP, exports each month's exact
+   sampler-valid origins, and inspects samples near known satellite/UKV gaps.
+   It does not scan every pixel at every origin.
+2. **Use the audit and joined masks to freeze pilot origins.** The June–August
+   time masks retain
    4,345/4,416 candidate origins per GSP (June 1,432/1,440; July 1,426/1,488;
-   August 1,487/1,488). These are time-availability results, not pixel-value
-   checks. Check finite values and timestamps in satellite and UKV windows,
-   especially around known missing-source periods.
+   August 1,487/1,488). These are time-availability counts; final origins also
+   need to pass the OCF/PVNet sampler's actual data checks.
 3. **Freeze the three-month pilot origins and split manifest.** Use June for
    training, July for validation, and August for test as a plumbing pilot,
    subject to raster checks and an 8-hour forecast embargo at boundaries. Keep

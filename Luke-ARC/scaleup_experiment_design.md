@@ -100,11 +100,12 @@ satellite raster staging, actual sample-value checks, and implementing the
 MIDAS model input.
 
 This establishes **time coverage**, not training readiness for June–August.
-Only June RSS imagery has been staged for the frozen top 10 so far; the July
-and August imagery still needs the monthly staging script. The MIDAS input
-modality and paired baseline/augmented runner are also not implemented. The
-current June trainer is month-specific, so a multi-month store/config and
-actual raster-value checks are needed before the three-month plumbing pilot.
+July and August RSS imagery has now been staged for the frozen top 10 using
+24x24 sampler crops. July contains 8,923/8,929 scans (six missing) in a 965 MB
+store; August contains 8,928/8,929 scans (one missing) in a 975 MB store. The
+MIDAS input modality and paired baseline/augmented runner are not implemented.
+The current June trainer is month-specific, so actual raster-value checks and
+a multi-month training runner are still needed before the plumbing pilot.
 
 The recommended plumbing split is June train, July validation, and August test,
 with an 8-hour embargo at split boundaries and one frozen common-origin list
@@ -112,14 +113,16 @@ for both models. The heldout August predictions should be exported as time
 series with p10/p50/p90 beside PV_Live generation, per GSP. This is a workflow
 check, not a research-grade seasonal skill estimate.
 
-The next data-preparation step is to run
-`Luke-ARC/data_prep/stage_satellite_top10_month.py` through its Slurm wrapper,
-July first and August after checking July runtime, storage, scan gaps, and
-manifest. The script keeps the source's 11 non-HRV channels, stages sparse
-24x24 native-grid crops around the frozen GSP locations, and records missing
-scans as gaps. It does not fill RSS outages. Do not expand beyond the frozen
-top 10 until the paired pilot works; a frozen top-20/50 sensitivity cohort can
-follow.
+The next step is to run
+`Luke-ARC/validation/check_top10_month_raster_values.py` through its Slurm
+wrapper. It uses the real OCF/PVNet sampler for June, July, and August, reports
+accepted origins per GSP and exports their exact timestamps. It also reports
+finite-value fractions for sampled satellite, UKV, PV_Live, and solar inputs,
+including examples near known July/August gaps. This is a bounded representative
+value audit, not a pixel-by-pixel scan of every origin. Intersect its accepted
+origin lists with the RSS/MIDAS masks before freezing the paired split. Keep
+RSS outages as gaps. Do not expand beyond the frozen top 10 until the paired
+pilot works; a frozen top-20/50 sensitivity cohort can follow.
 
 The two scripts provide the next audit stage:
 
