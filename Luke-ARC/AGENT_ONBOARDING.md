@@ -141,7 +141,10 @@ scale-up.
    time masks retain
    4,345/4,416 candidate origins per GSP (June 1,432/1,440; July 1,426/1,488;
    August 1,487/1,488). These are time-availability counts; final origins also
-   need to pass the OCF/PVNet sampler's actual data checks.
+   need to pass the OCF/PVNet sampler's actual data checks. Run
+   `Luke-ARC/validation/build_three_month_pilot_split.py` to intersect its exact
+   sampler origin lists with the RSS/MIDAS mask and write the provisional
+   8-hour-purged origin manifest.
 3. **Freeze the three-month pilot origins and split manifest.** Use June for
    training, July for validation, and August for test as a plumbing pilot,
    subject to raster checks and an 8-hour forecast embargo at boundaries. Keep

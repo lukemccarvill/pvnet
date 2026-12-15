@@ -124,6 +124,14 @@ origin lists with the RSS/MIDAS masks before freezing the paired split. Keep
 RSS outages as gaps. Do not expand beyond the frozen top 10 until the paired
 pilot works; a frozen top-20/50 sensitivity cohort can follow.
 
+`Luke-ARC/validation/build_three_month_pilot_split.py` performs this
+intersection using the sampler-valid origin CSVs and copied
+`midas_rss_origin_mask.csv`. It writes a provisional selected-origin CSV and
+manifest for June train, July validation, and August test, purging the final
+8.5 hours of June and July so adjacent splits are separated by strictly more
+than the 8-hour forecast horizon. The MIDAS any-station rule remains
+provisional; this is a plumbing split, not the final research split.
+
 The two scripts provide the next audit stage:
 
 - Run `audit_midas_rss_gsp_overlap.py` locally after the MIDAS cache and RSS
