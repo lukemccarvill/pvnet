@@ -45,6 +45,47 @@ fallback or sensitivity analysis after confirming EUMETSAT access, licensing,
 processing, and temporal alignment. Keep the satellite inputs and valid origins
 identical between the paired models.
 
+The existing MIDAS notebook audit (section 6) has been run: it parsed 83
+stations, with 81 and 79 stations meeting the notebook's 80% annual GHI
+completeness threshold in 2020 and 2021 respectively. A local all-station
+preliminary join is implemented in `Luke-ARC/validation/audit_midas_rss_gsp_overlap.py`; it uses
+the frozen June-pilot top-10 manifest, cached MIDAS files and station metadata,
+and the RSS missing-scan reports. It writes monthly summaries under the ignored
+`Luke/data/to_gitignore/overlap_audit/` folder. Distance is descriptive only
+and does not filter stations or GSP origins. The temporal screen counts an
+origin as MIDAS-covered if any cached station has a finite, version-1, one-hour
+GHI observation no more than 60 minutes old; the 80% monthly threshold is
+reported descriptively, not used to exclude stations. With all stations
+eligible, all ten GSPs have MIDAS/RSS-overlap origins in every month, and RSS
+outages dominate in January 2020, February 2021, and November–December 2021.
+An earlier draft used a 50-km filter and is superseded; do not interpret its
+counts as the agreed overlap screen.
+
+These are screening results, not final usable training counts. The one-hour
+as-of rule is provisional; MIDAS quality
+flags and exact interval/time-zone semantics still need interpretation. The
+join does not include UKV or PV_Live validity. Before selecting splits, audit
+those two sources on the same half-hour origin grid and intersect all four
+masks for each fixed GSP. Keep all coverage thresholds and exclusions explicit
+in the resulting split manifest.
+
+The two scripts provide the next audit stage:
+
+- Run `audit_midas_rss_gsp_overlap.py` locally after the MIDAS cache and RSS
+  scan audit are present. Copy its `midas_rss_origin_mask.csv` to ARC; it is a
+  small timestamp/availability table and contains no raster data.
+- On ARC, run `audit_ukv_pvlive_origin_masks.py` with the monthly all-GSP UKV
+  store, matching top-10 PV_Live store, sampler config, copied mask, and exact
+  UTC month bounds. It uses OCF's contiguous-time checks for NWP init/step
+  staleness/dropout and for the full PV_Live history/forecast target window.
+  RSS and MIDAS masks are joined on the same half-hour `t0` grid; no satellite
+  raster needs to be staged for this check.
+- The June top-10 PV_Live store already exists, so June can be checked once the
+  matching June all-GSP UKV store is available. For other months, first prepare
+  matching PV_Live stores for the frozen GSP IDs. This audit reads coordinates
+  and time metadata, not raster values. Review per-GSP CSV masks and summaries;
+  do not choose split dates from monthly averages alone.
+
 ## Agreed choices
 
 - NWP source: **UKV only**; no ECMWF IFS for this run.

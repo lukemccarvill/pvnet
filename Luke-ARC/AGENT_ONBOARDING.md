@@ -101,10 +101,12 @@ mid-experiment.
   licensing, processing, and alignment need a small feasibility check first.
 - **MIDAS hourly solar radiation:** the historical source for irradiance.
   `Luke/met-office-data/irradiance_data_availability.ipynb` inventories the
-  archive and reads 2020 station files / June coverage. It has not yet
-  established the 2021 station-level overlap. Verify exact irradiance field,
-  quality flags, station metadata, time zone/DST handling, duplicates, and
-  gaps before preparing model inputs. Limit downloads to stations/years needed.
+  archive and has now audited 2020–2021 station-level GHI coverage. The local
+  `Luke-ARC/validation/audit_midas_rss_gsp_overlap.py` performs a preliminary
+  join with RSS and the frozen top-10 pilot GSPs. Before preparing model inputs,
+  verify exact irradiance field, quality flags, station metadata, time zone/DST
+  handling, duplicates, and gaps. UKV/PV_Live per-origin coverage is still to
+  be joined. Limit downloads to stations/years needed.
 - **AWS Met Office land observations:** public and useful for a recent-week
   ingestion sanity check, but a rolling seven-day feed; it does not provide the
   2020–2021 history needed for the main experiment.
