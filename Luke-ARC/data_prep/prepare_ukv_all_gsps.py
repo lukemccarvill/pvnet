@@ -74,6 +74,10 @@ class DaskTaskProgress(Callback):
         self.last_report_at = now
 
 
+class MissingCEDAFileError(FileNotFoundError):
+    """A requested CEDA object returned HTTP 404 and should not be retried."""
+
+
 def retry_delay(headers: dict[str, str], attempt: int) -> float:
     retry_after = headers.get("Retry-After")
     if retry_after:
@@ -109,6 +113,10 @@ def download_file(url: str, destination: Path, token: str, max_attempts: int = 1
                 flush=True,
             )
             with requests.get(url, headers=headers, stream=True, timeout=(30, 180)) as response:
+                if response.status_code == 404:
+                    raise MissingCEDAFileError(
+                        f"CEDA file is absent (HTTP 404): {url}"
+                    )
                 if response.status_code == 429 or 500 <= response.status_code < 600:
                     if attempt == max_attempts:
                         response.raise_for_status()
@@ -254,6 +262,7 @@ def main() -> None:
     zarr_path = period_dir / "ukv_all_gsps_32px_h120_f480_sampler.zarr"
     patch_manifest_path = scaleup_root / "gsp_patch_manifest_32px.csv"
     run_manifest_path = period_dir / "run_manifest.json"
+    missing_cycles_path = period_dir / "missing_cycles.csv"
     period_dir.mkdir(parents=True, exist_ok=True)
     scaleup_root.mkdir(parents=True, exist_ok=True)
     for path in (raw_dir, crop_dir):
@@ -395,10 +404,11 @@ def main() -> None:
     print(f"Final sampler store: {zarr_path}", flush=True)
 
     crop_paths = []
+    missing_cycles = []
     for cycle_number, init_time in enumerate(required_inits, start=1):
         crop_path = crop_dir / f"ukv_all_gsps_{init_time:%Y%m%dT%H%MZ}.nc"
-        crop_paths.append(crop_path)
         if crop_path.is_file() and crop_path.stat().st_size > 0:
+            crop_paths.append(crop_path)
             print(f"[{cycle_number}/{len(required_inits)}] Reusing {crop_path.name}", flush=True)
             continue
 
@@ -411,17 +421,34 @@ def main() -> None:
             )
             rows.append((filename, url))
         cycle_paths = []
-        for filename, url in rows:
-            pilot_or_manual = pilot_dir / filename
-            raw_path = raw_dir / filename
-            if pilot_or_manual.is_file() and pilot_or_manual.stat().st_size > 0:
-                cycle_paths.append(pilot_or_manual)
-                print(f"  Reusing existing GRIB {filename}", flush=True)
-            else:
-                size, state = download_file(url, raw_path, token)
-                print(f"  {state}: {filename} ({size / 1e6:.1f} MB)", flush=True)
-                time.sleep(3)
-                cycle_paths.append(raw_path)
+        try:
+            for filename, url in rows:
+                pilot_or_manual = pilot_dir / filename
+                raw_path = raw_dir / filename
+                if pilot_or_manual.is_file() and pilot_or_manual.stat().st_size > 0:
+                    cycle_paths.append(pilot_or_manual)
+                    print(f"  Reusing existing GRIB {filename}", flush=True)
+                else:
+                    size, state = download_file(url, raw_path, token)
+                    print(f"  {state}: {filename} ({size / 1e6:.1f} MB)", flush=True)
+                    time.sleep(3)
+                    cycle_paths.append(raw_path)
+        except MissingCEDAFileError as exc:
+            missing_cycles.append({
+                "init_time_utc": init_time.isoformat(),
+                "missing_files": filename,
+                "reason": str(exc),
+            })
+            pd.DataFrame(
+                missing_cycles,
+                columns=["init_time_utc", "missing_files", "reason"],
+            ).to_csv(missing_cycles_path, index=False)
+            print(
+                f"[{cycle_number}/{len(required_inits)}] Missing UKV cycle {init_time} UTC; "
+                f"skipping this cycle; recorded in {missing_cycles_path}: {exc}",
+                flush=True,
+            )
+            continue
 
         # Determine the valid-time fields needed by samples assigned to this init.
         assigned = sample_t0s[available_at_t0.floor(f"{CYCLE_HOURS}h") == init_time]
@@ -509,6 +536,7 @@ def main() -> None:
             encoding={"UKV": {"zlib": True, "complevel": 2, "_FillValue": -9999.0}},
         )
         temporary_crop.replace(crop_path)
+        crop_paths.append(crop_path)
         step_count = cycle_ds.sizes["step"]
         cycle_ds.close()
         for path in cycle_paths:
@@ -519,6 +547,18 @@ def main() -> None:
     missing_crops = [path for path in crop_paths if not path.is_file() or not path.stat().st_size]
     if missing_crops:
         raise FileNotFoundError(f"Missing cycle crops: {missing_crops[:3]}")
+    if not crop_paths:
+        raise RuntimeError("No UKV cycles were available to assemble into a sampler store.")
+    pd.DataFrame(
+        missing_cycles,
+        columns=["init_time_utc", "missing_files", "reason"],
+    ).to_csv(missing_cycles_path, index=False)
+    if missing_cycles:
+        print(
+            f"UKV missing-cycle report: {len(missing_cycles)} of {len(required_inits)} "
+            f"cycles unavailable; report: {missing_cycles_path}",
+            flush=True,
+        )
     temp_zarr = zarr_path.with_name(zarr_path.name + ".building")
     if temp_zarr.exists():
         print(f"Removing incomplete temporary Zarr; all cycle crops are checkpointed: {temp_zarr}", flush=True)
@@ -577,10 +617,10 @@ def main() -> None:
         stored_variables = list(map(str, check_store["variable"].values))
         if stored_variables != list(CHANNEL_SOURCE):
             raise ValueError(f"Unexpected stored UKV variables: {stored_variables}")
-        if check_store.sizes["init_time"] != len(required_inits):
+        if check_store.sizes["init_time"] != len(crop_paths):
             raise ValueError(
                 f"Assembled UKV store has {check_store.sizes['init_time']} cycles; "
-                f"expected {len(required_inits)}."
+                f"expected {len(crop_paths)} available cycles."
             )
     temp_zarr.rename(zarr_path)
     final_bytes = sum(path.stat().st_size for path in zarr_path.rglob("*") if path.is_file())
@@ -595,7 +635,11 @@ def main() -> None:
         "bounding_grid_shape_xy": [int(len(ukv_x[x_slice])), int(len(ukv_y[y_slice]))],
         "retained_unique_grid_cells": int(retained_mask.sum()),
         "retained_fraction_of_bounding_box": float(retained_mask.mean()),
+        "requested_cycle_count": len(required_inits),
         "cycle_count": len(crop_paths),
+        "missing_cycle_count": len(missing_cycles),
+        "missing_cycles": missing_cycles,
+        "missing_cycles_report": str(missing_cycles_path),
         "wholesale_files_per_cycle": list(WHOLESALES),
         "stored_variables": list(CHANNEL_SOURCE),
         "model_selected_variables": list(ukv_cfg["channels"]),
@@ -607,7 +651,8 @@ def main() -> None:
     run_manifest_path.write_text(json.dumps(run_manifest, indent=2) + "\n")
     print(f"Completed UKV all-GSP pilot store: {zarr_path}", flush=True)
     print(
-        f"Cycles/crops: {len(crop_paths)}; GSP patches: {len(locations)} x "
+        f"Cycles/crops: {len(crop_paths)} available / {len(required_inits)} requested "
+        f"({len(missing_cycles)} missing); GSP patches: {len(locations)} x "
         f"{PATCH_SIZE}x{PATCH_SIZE}; stored variables: {len(CHANNEL_SOURCE)}; "
         f"model-selected variables: {len(ukv_cfg['channels'])}; "
         f"shared sparse grid: {len(ukv_x[x_slice])} x {len(ukv_y[y_slice])}",
