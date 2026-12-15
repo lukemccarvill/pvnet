@@ -149,10 +149,12 @@ scale-up.
    training, July for validation, and August for test as a plumbing pilot,
    subject to raster checks and an 8-hour forecast embargo at boundaries. Keep
    the GSP cohort fixed at the current top 10 for this comparison.
-4. **Build the multi-month baseline and trace export.** Train on the common
-   June–July–August origins, select the checkpoint on July, and evaluate August
-   once. Save validation/test predictions and compare p10/p50/p90 against
-   PV_Live over time, per GSP. The June baseline remains a workflow reference.
+4. **Run the three-month baseline and inspect traces.** The runner
+   `Luke-ARC/training/train_three_month_top10_pilot.py` uses the frozen exact
+   origin CSV, selects the checkpoint on July, evaluates August once, and
+   writes p10/p50/p90 traces beside PV_Live targets. Review metrics and time
+   series before adding MIDAS to the model. The June baseline remains a
+   workflow reference.
 5. **Settle MIDAS input semantics, then implement the paired model.** Confirm
    field/QC/time-zone/station metadata rules and construct station values,
    coordinates, age, and availability masks without future information. Train

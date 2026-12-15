@@ -296,6 +296,19 @@ The initial June top-10 training/evaluation runner is implemented in
 `Luke-ARC/training/train_june_2020_top10.sbatch`. It is explicitly a workflow pilot,
 not the final 2020–2021 skill experiment.
 
+The three-month runner is implemented in
+`Luke-ARC/training/train_three_month_top10_pilot.py` and
+`Luke-ARC/training/train_three_month_top10_pilot.sbatch`. It reads the exact
+selected-origin CSV produced by `build_three_month_pilot_split.py`; it does not
+reconstruct origins from continuous date ranges. June is training, July is
+validation/checkpoint selection, and August is held out until training ends.
+The August outputs include `test_metrics.json` and
+`test_forecast_traces.csv` under
+`$PVNET_DATA_ROOT/scaleup_2020_three_month/model_runs/<run-id>/`. The trace
+CSV has one row per GSP, origin, and 30-minute lead, with PV_Live capacity
+fraction and p10/p50/p90 forecasts. The split still uses the provisional
+any-station MIDAS availability mask, so treat this as a plumbing result.
+
 The provisional UTC origin windows are:
 
 | Partition | First origin | Last origin |
