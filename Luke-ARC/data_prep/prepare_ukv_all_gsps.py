@@ -37,9 +37,10 @@ PATCH_HALF = PATCH_SIZE // 2
 CYCLE_HOURS = 3
 WHOLESALES = (1, 2)
 RETRY_INTERVAL_SECONDS = int(os.environ.get("UKV_RETRY_INTERVAL_SECONDS", "300"))
-MAX_RETRY_ATTEMPTS = int(os.environ.get("UKV_MAX_RETRY_ATTEMPTS", "217"))
-if RETRY_INTERVAL_SECONDS < 1 or MAX_RETRY_ATTEMPTS < 1:
-    raise ValueError("UKV retry interval and maximum attempts must both be positive")
+RETRY_INITIAL_SECONDS = int(os.environ.get("UKV_RETRY_INITIAL_SECONDS", "15"))
+MAX_RETRY_ATTEMPTS = int(os.environ.get("UKV_MAX_RETRY_ATTEMPTS", "221"))
+if RETRY_INTERVAL_SECONDS < 1 or RETRY_INITIAL_SECONDS < 1 or MAX_RETRY_ATTEMPTS < 1:
+    raise ValueError("UKV retry intervals and maximum attempts must all be positive")
 CHANNEL_SOURCE = {
     "t": "t", "dswrf": "sdswrf", "dlwrf": "sdlwrf", "hcc": "hcc",
     "mcc": "mcc", "lcc": "lcc", "sde": "sde", "r": "r", "vis": "vis",
@@ -83,22 +84,26 @@ class MissingCEDAFileError(FileNotFoundError):
 
 
 def retry_delay(headers: dict[str, str], attempt: int) -> float:
+    backoff = min(
+        float(RETRY_INTERVAL_SECONDS),
+        float(RETRY_INITIAL_SECONDS) * (2 ** min(attempt - 1, 30)),
+    )
     retry_after = headers.get("Retry-After")
     if retry_after:
         try:
-            return max(float(RETRY_INTERVAL_SECONDS), float(retry_after))
+            return max(backoff, float(retry_after))
         except ValueError:
             try:
                 retry_time = parsedate_to_datetime(retry_after)
                 if retry_time.tzinfo is None:
                     retry_time = retry_time.replace(tzinfo=timezone.utc)
                 return max(
-                    float(RETRY_INTERVAL_SECONDS),
+                    backoff,
                     (retry_time - datetime.now(timezone.utc)).total_seconds(),
                 )
             except (TypeError, ValueError, OverflowError):
                 pass
-    return float(RETRY_INTERVAL_SECONDS)
+    return backoff
 
 
 def download_file(
@@ -199,7 +204,7 @@ def download_file(
                 raise
             if attempt == max_attempts:
                 raise
-            delay = float(RETRY_INTERVAL_SECONDS)
+            delay = retry_delay({}, attempt)
             print(f"Request failed for {destination.name}: {error}; retry in {delay:.0f}s.", flush=True)
             time.sleep(delay)
     raise RuntimeError(f"Failed to download {destination.name} after {max_attempts} attempts.")
@@ -243,9 +248,13 @@ def main() -> None:
     token = os.environ.get("CEDA_TOKEN", "").strip()
     if not token:
         raise RuntimeError("CEDA_TOKEN was not passed to this batch job. See Luke-ARC/README.md.")
+    default_retry_hours = sum(
+        retry_delay({}, attempt) for attempt in range(1, MAX_RETRY_ATTEMPTS)
+    ) / 3600
     print(
-        f"CEDA transient-error retry policy: {RETRY_INTERVAL_SECONDS}s minimum interval, "
-        f"{MAX_RETRY_ATTEMPTS} attempts (~{(MAX_RETRY_ATTEMPTS - 1) * RETRY_INTERVAL_SECONDS / 3600:.1f}h); "
+        f"CEDA transient-error retry policy: exponential backoff from {RETRY_INITIAL_SECONDS}s "
+        f"to {RETRY_INTERVAL_SECONDS}s, "
+        f"{MAX_RETRY_ATTEMPTS} attempts (~{default_retry_hours:.1f}h of waits); "
         "longer Retry-After headers are honored.",
         flush=True,
     )

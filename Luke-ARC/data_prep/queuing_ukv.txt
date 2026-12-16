@@ -5,11 +5,13 @@ cd "$HOME/src/PVNet"
 export PVNET_DATA_ROOT="/data/engs-battery-health/mans5211/pvnet"
 export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
 
-# Retry CEDA HTTP 429/5xx responses every five minutes, for up to about 18 hours
-# per failing file. CEDA Retry-After headers are still respected if they request
-# a longer wait. The 24-hour Slurm walltime can end a job before this limit.
+# Retry CEDA HTTP 429/5xx and connection errors with exponential waits of
+# 15, 30, 60, 120, 240, then 300 seconds, for about 18 hours per failing file.
+# CEDA Retry-After headers are honored if they request a longer wait. Slurm's
+# 24-hour walltime can end a job before the retry limit.
 export UKV_RETRY_INTERVAL_SECONDS=300
-export UKV_MAX_RETRY_ATTEMPTS=217
+export UKV_RETRY_INITIAL_SECONDS=15
+export UKV_MAX_RETRY_ATTEMPTS=221
 
 months=(
   2020-01 2020-02 2020-03 2020-04 2020-05
