@@ -60,6 +60,7 @@ class LateFusionModel(BaseModel):
         nwp_interval_minutes: DictConfig | None = None,
         pv_interval_minutes: int = 5,
         sat_interval_minutes: int = 5,
+        midas_encoder: Any | None = None,
     ):
         """Neural network which combines information from different sources.
 
@@ -120,6 +121,7 @@ class LateFusionModel(BaseModel):
         self.include_sat = sat_encoder is not None
         self.include_nwp = nwp_encoders_dict is not None and len(nwp_encoders_dict) != 0
         self.include_pv = pv_encoder is not None
+        self.include_midas = midas_encoder is not None
         self.include_sun = include_sun
         self.include_time = include_time
         self.t0_embedding_dim = t0_embedding_dim
@@ -226,6 +228,10 @@ class LateFusionModel(BaseModel):
             # Update num features
             fusion_input_features += self.pv_encoder.out_features
 
+        if self.include_midas:
+            self.midas_encoder = midas_encoder()
+            fusion_input_features += self.midas_encoder.out_features
+
         if self.use_id_embedding:
             self.embed = nn.Embedding(num_embeddings=num_embeddings, embedding_dim=embedding_dim)
 
@@ -311,6 +317,12 @@ class LateFusionModel(BaseModel):
             x_tmp = x.copy()
             x_tmp["generation"] = x_tmp["generation"][:, : self.history_len + 1]
             modes["generation"] = self.pv_encoder(x_tmp)
+
+        # ********************* MIDAS station observations ************************
+        if self.include_midas:
+            if "midas_station" not in x:
+                raise ValueError("Model uses MIDAS data but 'midas_station' is missing from batch.")
+            modes["midas"] = self.midas_encoder(x["midas_station"].float())
 
         # ********************** Embedding of location ID ********************
         if self.use_id_embedding:

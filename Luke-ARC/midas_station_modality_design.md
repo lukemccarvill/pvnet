@@ -1,6 +1,6 @@
 # MIDAS station input modality: design and pilot plan
 
-**Status:** design proposal; MIDAS model branch not implemented  
+**Status:** first masked set-encoder implementation added; ARC smoke run remains
 **Scope:** extend the paired June-train / July-validation / August-test pilot
 without changing the satellite + UKV baseline path.
 
@@ -192,6 +192,58 @@ the three-month feature pipeline, checkpoint selection, test export, and paired
 analysis all run end to end.
 
 ## Current evidence and unresolved checks
+
+### First neural branch implementation
+
+The first model path is implemented behind the optional `PVNET_MIDAS_FEATURES`
+environment variable in `Luke-ARC/training/train_three_month_top10_pilot.py`.
+Without that variable, the existing baseline config and dataset path are used.
+With it, the runner attaches a fixed eight-row token array to each existing
+sample and loads `late_fusion_8h_scaleup_midas.yaml`.
+
+Each valid station token contains, in order:
+
+1. hourly-mean GHI in W/m² divided by 1000;
+2. eastward offset from the GSP reference point in km divided by 500;
+3. northward offset in km divided by 500;
+4. observation age in minutes divided by 180;
+5. a validity mask (1 valid, 0 missing).
+
+These are fixed physical scale factors, not statistics fitted on validation or
+test data. Missing station rows are all zero, including the mask. A shared MLP
+encodes the eight rows, masked mean pooling excludes missing rows, and the
+valid fraction is included in the pooled representation. No station is
+removed by a distance threshold; the existing nearest-eight reporting cohort
+is used. Receipt time and QC code are not supplied to the model. Late receipts
+remain a retrospective-study caveat, while QC codes remain unfiltered pending
+the separate code-table review.
+
+The new path is not ready for a full ARC job until a one-batch plumbing check
+confirms the Parquet join, batch shape, forward/backward pass, and finite loss.
+The baseline path remains the default and the MIDAS path uses the same frozen
+origins, split, seed, optimizer, stopping rules, and test evaluation flow.
+
+### Retrospective GHI inclusion decision (16 December 2026)
+
+For the initial forecast-value experiment, include non-null MIDAS GHI selected
+by observation end time even when `meto_stmp_time` is later than the
+hypothetical forecast origin. Do not use receipt-time lateness as a hard
+availability filter in this experiment. Retain both timestamps and a
+`receipt_after_origin_minutes` feature/report so the late-record frequency and
+distribution can be disclosed. This is a retrospective research choice to
+test whether irradiance observations contain predictive information; it is
+not a claim that every included record was operationally available at the
+origin. The reason for the late archive timestamps is not established and
+should be investigated before making claims about future operational
+reliability.
+
+For candidate selection, require at least 10% non-null hourly GHI coverage over
+the pilot dates, then select the nearest K stations among those reporting
+candidates. This prevents stations with no useful pilot-period GHI from
+occupying nearest-station slots. Continue to report distance; do not apply a
+distance cutoff. Keep a 3-hour observation-age limit for the initial feature
+table and expose age as an input/diagnostic; compare alternative age windows
+as a sensitivity rather than silently discarding older observations.
 
 - The coverage audit in `Luke-ARC/validation/audit_midas_rss_gsp_overlap.py`
   currently defines availability as latest finite, version-1, one-hour GHI

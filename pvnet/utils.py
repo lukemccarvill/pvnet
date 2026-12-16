@@ -153,6 +153,20 @@ def validate_batch_against_config(
             if actual_seq != exp_len:
                 raise ValueError(f"Sun {key} mismatch: exp {exp_len}, got {actual_seq}")
 
+    if getattr(model, "include_midas", False):
+        midas = batch.get("midas_station")
+        if midas is None:
+            raise ValueError("Model uses MIDAS data but 'midas_station' is missing from batch.")
+        if midas.ndim != 3 or midas.shape[1] != 8 or midas.shape[2] != 5:
+            raise ValueError(
+                "MIDAS features must have shape [batch, 8 stations, 5 values]; "
+                f"got {tuple(midas.shape)}"
+            )
+        if not torch.isfinite(midas).all():
+            raise ValueError("MIDAS station batch contains non-finite values.")
+        if not torch.isin(midas[..., 4], torch.tensor([0.0, 1.0], device=midas.device)).all():
+            raise ValueError("MIDAS validity-mask values must be 0 or 1.")
+
     key = "generation"
     if key in batch:
         total_minutes = model.history_minutes + model.forecast_minutes

@@ -1,10 +1,10 @@
-"""Build compact, causal MIDAS station features for frozen pilot origins.
+"""Build compact retrospective MIDAS station features for frozen origins.
 
-This is a first-pass experiment feature builder, not a real-time archive
+This is a retrospective experiment feature builder, not a real-time archive
 reconstruction. It uses highest-QC-version files, version_num=1, hourly rows,
-and only values whose Met Office receipt stamp is no later than origin minus
-the configured latency. QC flags are retained and printed for review; this
-script does not guess their semantics or exclude classes beyond version_num.
+and permits records whose Met Office receipt stamp is after the origin.
+Receipt lag is retained for reporting. QC flags are retained and printed for
+review; this script does not guess their meanings.
 """
 
 from __future__ import annotations
@@ -40,7 +40,9 @@ def read_station_file(path: Path, station_id: str) -> pd.DataFrame:
     frame["version_num"] = pd.to_numeric(frame.version_num, errors="coerce")
     frame["ob_hour_count"] = pd.to_numeric(frame.ob_hour_count, errors="coerce")
     frame["station_id"] = station_id
-    frame["qc_flag"] = frame.get("glbl_irad_amt_q")
+    # BADC-CSV represents QC codes as integers in some rows and blank strings
+    # in others. Normalize to nullable strings so Arrow can write one column.
+    frame["qc_flag"] = frame.get("glbl_irad_amt_q", pd.Series(index=frame.index, dtype="string")).astype("string")
     keep = frame.version_num.eq(1) & frame.ob_hour_count.eq(1)
     keep &= frame.ob_end_time.notna() & frame.release_time.notna() & frame.ghi_kj_m2.notna()
     return frame.loc[keep, ["station_id", "ob_end_time", "release_time", "ghi_kj_m2", "qc_flag"]]
@@ -65,8 +67,8 @@ def main() -> None:
     parser.add_argument("--metadata", type=Path, default=DEFAULT_METADATA)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--max-age-hours", type=float, default=3.0)
-    parser.add_argument("--release-latency-minutes", type=float, default=0.0,
-                        help="Extra conservative delay after meto_stmp_time")
+    parser.add_argument("--min-station-coverage", type=float, default=0.10,
+                        help="Minimum non-null hourly GHI fraction over pilot dates")
     parser.add_argument("--k-nearest", type=int, default=8)
     args = parser.parse_args()
     for path in (args.cache, args.origins, args.gsp_manifest, args.metadata):
@@ -97,8 +99,15 @@ def main() -> None:
     print("QC classes retained (not yet interpreted):")
     print(observations.qc_flag.astype(str).value_counts(dropna=False).head(20).to_string())
 
+    pilot_start = origins.t0_utc.min().floor("h")
+    pilot_end = origins.t0_utc.max().ceil("h") + pd.Timedelta(hours=1)
+    pilot_obs = observations[observations.ob_end_time.between(pilot_start, pilot_end, inclusive="left")]
+    expected_hours = max(1, int((pilot_end - pilot_start).total_seconds() // 3600))
+    station_coverage = pilot_obs.groupby("station_id").ghi_kj_m2.count() / expected_hours
+    reporting_station_ids = set(station_coverage[station_coverage >= args.min_station_coverage].index)
+    station_meta = station_meta[station_meta.station_id.isin(reporting_station_ids)].copy()
+    print(f"Stations meeting >= {args.min_station_coverage:.0%} raw pilot-period GHI coverage: {len(station_meta)}")
     max_age = pd.Timedelta(hours=args.max_age_hours)
-    release_latency = pd.Timedelta(minutes=args.release_latency_minutes)
     rows = []
     for gsp in gsp_table.itertuples(index=False):
         gid = int(gsp.gsp_id)
@@ -110,11 +119,12 @@ def main() -> None:
         candidates["distance_km"] = np.hypot(candidates.east_km, candidates.north_km)
         candidates = candidates.sort_values("distance_km").head(args.k_nearest)
         station_ids = set(candidates.station_id)
-        obs = observations[observations.station_id.isin(station_ids)].sort_values("release_time")
+        obs = observations[observations.station_id.isin(station_ids)].sort_values("ob_end_time")
         for origin in origins[origins.gsp_id.eq(gid)].itertuples(index=False):
             t0 = origin.t0_utc
-            available = obs[(obs.release_time <= t0 - release_latency)
-                            & (obs.ob_end_time <= t0)
+            # Research policy: include records by observation time even if
+            # meto_stmp_time is later than t0; retain release lag for analysis.
+            available = obs[(obs.ob_end_time <= t0)
                             & (obs.ob_end_time >= t0 - max_age)]
             latest = available.drop_duplicates("station_id", keep="last")
             for station in candidates.itertuples(index=False):
@@ -133,6 +143,7 @@ def main() -> None:
                     "release_time": record.release_time.isoformat() if found else "",
                     "age_minutes": (t0 - record.ob_end_time).total_seconds() / 60 if found else np.nan,
                     "release_lag_minutes": (record.release_time - record.ob_end_time).total_seconds() / 60 if found else np.nan,
+                    "receipt_after_origin_minutes": (record.release_time - t0).total_seconds() / 60 if found else np.nan,
                     "qc_flag": record.qc_flag if found else "",
                     "valid": found,
                 })
@@ -147,13 +158,13 @@ def main() -> None:
     summary.to_csv(args.output_dir / "midas_station_coverage.csv", index=False)
     manifest = {
         "max_age_hours": args.max_age_hours,
-        "release_latency_minutes": args.release_latency_minutes,
+        "min_station_coverage": args.min_station_coverage,
         "k_nearest": args.k_nearest,
-        "as_of_rule": "release_time <= t0 - latency AND ob_end_time <= t0 AND ob_end_time >= t0 - max_age",
+        "selection_rule": "latest hourly GHI ending at/before t0 and no more than max_age old; late receipt timestamps are allowed",
         "qc_rule": "highest-qc-version files selected by cache path; version_num=1 and ob_hour_count=1; QC codes retained, not interpreted/filtered",
         "time_rule": "naive MIDAS timestamps interpreted as GMT per CEDA Met Office Surface Data Users Guide",
         "units": "GHI amount kJ/m2 per hour; derived hourly mean W/m2 = kJ/m2 / 3.6",
-        "warning": "meto_stmp_time is receipt time, not proven live-publication time; retrospective archive may include later corrections",
+        "warning": "retrospective feature selection deliberately includes values with meto_stmp_time after t0; archive may contain later corrections",
     }
     (args.output_dir / "midas_feature_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(summary.groupby(["split"]).valid_stations.agg(["count", "mean", "min"]).to_string())

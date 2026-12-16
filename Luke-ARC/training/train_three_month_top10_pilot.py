@@ -30,6 +30,7 @@ from pvnet.utils import validate_batch_against_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup.yaml"
+MIDAS_MODEL_CONFIG_PATH = REPO_ROOT / "Luke-ARC/configs/late_fusion_8h_scaleup_midas.yaml"
 SAMPLER_TEMPLATE_PATH = REPO_ROOT / "Luke-ARC/configs/sampler_2020_8h_scaleup.yaml"
 MONTHS = {"train": "2020_06", "validation": "2020_07", "test": "2020_08"}
 SEED = 2727831
@@ -95,7 +96,12 @@ def runtime_sampler_config(month: str, paths: dict[str, Path], run_dir: Path) ->
 class ExactOriginDataset(Dataset):
     """Expose only the month/GSP/origin rows frozen by the split audit."""
 
-    def __init__(self, config_path: Path, rows: pd.DataFrame):
+    def __init__(
+        self,
+        config_path: Path,
+        rows: pd.DataFrame,
+        midas_features_path: Path | None = None,
+    ):
         self.dataset = PVNetDataset(str(config_path))
         self.origins = [
             (pd.Timestamp(value).tz_localize(None), int(gid))
@@ -103,6 +109,50 @@ class ExactOriginDataset(Dataset):
         ]
         if not self.origins:
             raise ValueError(f"No selected origins for config {config_path.name}")
+        self.midas_features: dict[tuple[int, int], np.ndarray] = {}
+        if midas_features_path is not None:
+            frame = pd.read_parquet(midas_features_path)
+            frame["gsp_id"] = pd.to_numeric(frame.gsp_id, errors="raise").astype(int)
+            frame["t0_ns"] = (
+                pd.to_datetime(frame.t0_utc, utc=True).dt.tz_localize(None).astype("int64")
+            )
+            frame["valid"] = frame.valid.astype(bool)
+            required = {
+                "gsp_id", "t0_ns", "distance_km", "valid", "ghi_w_m2_hourly_mean",
+                "east_km", "north_km", "age_minutes",
+            }
+            missing = required - set(frame.columns)
+            if missing:
+                raise ValueError(f"MIDAS feature parquet is missing columns: {sorted(missing)}")
+            for (gid, t0_ns), stations in frame.groupby(["gsp_id", "t0_ns"], sort=False):
+                stations = stations.sort_values("distance_km").head(8)
+                if len(stations) > 8:
+                    raise ValueError(f"Expected at most eight MIDAS stations for GSP {gid}")
+                tokens = np.zeros((8, 5), dtype=np.float32)
+                for i, station in enumerate(stations.itertuples(index=False)):
+                    if not station.valid:
+                        continue
+                    values = np.asarray([
+                        station.ghi_w_m2_hourly_mean / 1000.0,
+                        station.east_km / 500.0,
+                        station.north_km / 500.0,
+                        station.age_minutes / 180.0,
+                        1.0,
+                    ], dtype=np.float32)
+                    if not np.isfinite(values).all():
+                        raise ValueError(f"Non-finite valid MIDAS feature for GSP {gid}")
+                    tokens[i] = values
+                self.midas_features[(int(gid), int(t0_ns))] = tokens
+            missing_origins = [
+                (gid, int(pd.Timestamp(t0).value))
+                for t0, gid in self.origins
+                if (gid, int(pd.Timestamp(t0).value)) not in self.midas_features
+            ]
+            if missing_origins:
+                raise ValueError(
+                    f"MIDAS feature table lacks {len(missing_origins)} selected origins; "
+                    f"first missing keys: {missing_origins[:5]}"
+                )
         # Fail at setup, before a lengthy training job, if the sampler does not
         # recognize any origin from the audited list.
         for t0, gid in self.origins:
@@ -113,14 +163,23 @@ class ExactOriginDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, Any]:
         t0, gid = self.origins[index]
-        return self.dataset.get_sample(t0, gid)
+        sample = self.dataset.get_sample(t0, gid)
+        if self.midas_features:
+            sample["midas_station"] = self.midas_features[(gid, int(pd.Timestamp(t0).value))]
+        return sample
 
 
 class ThreeMonthDataModule(LightningDataModule):
-    def __init__(self, config_paths: dict[str, Path], origin_rows: pd.DataFrame):
+    def __init__(
+        self,
+        config_paths: dict[str, Path],
+        origin_rows: pd.DataFrame,
+        midas_features_path: Path | None = None,
+    ):
         super().__init__()
         self.config_paths = config_paths
         self.origin_rows = origin_rows
+        self.midas_features_path = midas_features_path
         self.loader_args = {
             "batch_size": BATCH_SIZE,
             "num_workers": NUM_WORKERS,
@@ -135,10 +194,12 @@ class ThreeMonthDataModule(LightningDataModule):
         if hasattr(self, "train_dataset"):
             return
         self.train_dataset = ExactOriginDataset(
-            self.config_paths["2020_06"], self.origin_rows[self.origin_rows.month == "2020_06"]
+            self.config_paths["2020_06"], self.origin_rows[self.origin_rows.month == "2020_06"],
+            self.midas_features_path,
         )
         self.val_dataset = ExactOriginDataset(
-            self.config_paths["2020_07"], self.origin_rows[self.origin_rows.month == "2020_07"]
+            self.config_paths["2020_07"], self.origin_rows[self.origin_rows.month == "2020_07"],
+            self.midas_features_path,
         )
 
     def train_dataloader(self) -> DataLoader:
@@ -304,6 +365,10 @@ def main() -> None:
     if not data_root_text:
         raise RuntimeError("Set PVNET_DATA_ROOT before submitting this job.")
     data_root = Path(data_root_text).expanduser().resolve()
+    midas_features_text = os.environ.get("PVNET_MIDAS_FEATURES", "").strip()
+    midas_features_path = Path(midas_features_text).expanduser().resolve() if midas_features_text else None
+    if midas_features_path is not None:
+        require_paths([midas_features_path])
     stores, cohort_path, split_path = resolve_inputs(data_root)
     cohort = json.loads(cohort_path.read_text())
     gsp_ids = [int(row["gsp_id"]) for row in cohort["selected_gsps"]]
@@ -344,7 +409,8 @@ def main() -> None:
     sampler_configs = {
         month: runtime_sampler_config(month, stores[month], run_dir) for month in stores
     }
-    model_config = OmegaConf.create(yaml.safe_load(MODEL_CONFIG_PATH.read_text()))
+    selected_model_config = MIDAS_MODEL_CONFIG_PATH if midas_features_path else MODEL_CONFIG_PATH
+    model_config = OmegaConf.create(yaml.safe_load(selected_model_config.read_text()))
     model_config.model.location_id_mapping = {gid: index for index, gid in enumerate(gsp_ids)}
     model_config_path = run_dir / "model_config.yaml"
     OmegaConf.save(model_config, model_config_path)
@@ -352,6 +418,10 @@ def main() -> None:
     shutil.copy2(cohort_path, run_dir / "top10_gsp_manifest.json")
     shutil.copy2(data_root / "coverage_audit/three_month_pilot_split/three_month_split_manifest.json",
                  run_dir / "split_manifest.json")
+    if midas_features_path is not None:
+        feature_manifest = midas_features_path.with_name("midas_feature_manifest.json")
+        if feature_manifest.is_file():
+            shutil.copy2(feature_manifest, run_dir / "midas_feature_manifest.json")
 
     run_manifest = {
         "purpose": "three-month plumbing pilot; not a final skill evaluation",
@@ -371,6 +441,12 @@ def main() -> None:
         "data_stores": {month: {name: str(path) for name, path in values.items()}
                         for month, values in stores.items()},
         "midas_availability_rule": "provisional any-station rule from split manifest",
+        "midas_station_features": str(midas_features_path) if midas_features_path else None,
+        "model_config": str(selected_model_config),
+        "midas_token_schema": (
+            ["ghi_w_m2_div_1000", "east_km_div_500", "north_km_div_500",
+             "age_minutes_div_180", "valid_mask"] if midas_features_path else None
+        ),
     }
     (run_dir / "run_manifest.json").write_text(json.dumps(run_manifest, indent=2) + "\n")
     print(f"Run directory: {run_dir}", flush=True)
@@ -378,7 +454,7 @@ def main() -> None:
     print(f"Exact origin counts per split: {run_manifest['split_origin_counts_per_gsp']}", flush=True)
 
     seed_everything(SEED, workers=True)
-    datamodule = ThreeMonthDataModule(sampler_configs, rows)
+    datamodule = ThreeMonthDataModule(sampler_configs, rows, midas_features_path)
     datamodule.setup("fit")
     if len(datamodule.train_dataset) < BATCH_SIZE:
         raise ValueError(f"Only {len(datamodule.train_dataset)} training origins")
@@ -393,6 +469,29 @@ def main() -> None:
         f"first train batch validated; accelerator={'CUDA' if torch.cuda.is_available() else 'CPU'}",
         flush=True,
     )
+    if os.environ.get("PVNET_MIDAS_SMOKE_ONLY", "0") == "1":
+        if midas_features_path is None:
+            raise ValueError("PVNET_MIDAS_SMOKE_ONLY requires PVNET_MIDAS_FEATURES")
+        smoke_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model.to(smoke_device)
+        first_batch = copy_batch_to_device(first_batch, smoke_device)
+        model.train()
+        prediction = model.model(first_batch)
+        target = first_batch["generation"][:, -model.model.forecast_len :]
+        loss = model._calculate_quantile_loss(prediction, target)
+        if not torch.isfinite(loss):
+            raise ValueError(f"MIDAS smoke loss is non-finite: {loss.item()}")
+        loss.backward()
+        gradients = [p.grad for p in model.parameters() if p.requires_grad and p.grad is not None]
+        if not gradients or not all(torch.isfinite(grad).all() for grad in gradients):
+            raise ValueError("MIDAS smoke pass produced missing or non-finite gradients")
+        print(
+            f"MIDAS plumbing smoke passed: prediction={tuple(prediction.shape)}, "
+            f"loss={loss.item():.6f}, finite_grad_tensors={len(gradients)}",
+            flush=True,
+        )
+        return
+
     checkpoint_callback = ModelCheckpoint(
         dirpath=str(run_dir / "checkpoints"),
         filename="best-epoch{epoch:02d}-step{step}",
@@ -424,7 +523,7 @@ def main() -> None:
     # Do not construct/read the August test samples until checkpoint selection
     # from July validation has finished.
     test_rows = rows[rows.split == "test"]
-    test_dataset = ExactOriginDataset(sampler_configs["2020_08"], test_rows)
+    test_dataset = ExactOriginDataset(sampler_configs["2020_08"], test_rows, midas_features_path)
     test_report = evaluate_test(model, test_dataset, device)
     trace_path = run_dir / "test_forecast_traces.csv"
     trace_count = export_test_traces(model, test_dataset, trace_path, device)
