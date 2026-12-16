@@ -21,6 +21,9 @@ latest_logged_train_batch.png
 /pvnet-*.out
 /Luke-ARC/pvnet-*.out
 
+# Large copied forecast traces are local analysis inputs; keep compact metrics and figures trackable.
+/Luke-ARC/results/three_month_top10_job_*/test_forecast_traces.csv
+
 # Do not ignore scorecard .html template
 !scripts/scorecard/scorecard_template.html
 

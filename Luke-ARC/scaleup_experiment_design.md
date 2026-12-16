@@ -17,6 +17,22 @@ input should be the intended experimental difference.
 The first one-month run is a data and compute pilot, not a robust estimate of
 forecast skill.
 
+## Published reference curve
+
+For context, `Luke-ARC/analysis/visualise_three_month_pilot_results.ipynb`
+overlays the June and August pilot test nMAE curves with digitized validation
+curves from Figure 1 of the [ICLR 2024 TCCML workshop paper](https://s3.us-east-1.amazonaws.com/climate-change-ai/papers/iclr2024/46/paper.pdf).
+The paper's UKV + EUMETSAT model is the closest modality match; its full-input
+UKV + IFS + EUMETSAT curve is also shown. The crop, digitized CSV, method, and
+comparison limits are documented under `Luke-ARC/results/paper_reference/`.
+
+Treat this as a visual reference, not a controlled benchmark. The paper
+reports validation nMAE over 317 GSPs, with 32,000 validation samples from
+2022-05-08 through 2023-05-07, after training on 1.6 million samples from
+2020-01-01 through 2022-05-07. Its training period therefore includes our
+2020 pilot dates, and the paper's GSP cohort, sample mix, and training history
+differ substantially from the June-only top-10 pilot.
+
 ## Satellite gaps and operational fallback decision
 
 The local RSS time-coordinate audit (`Luke-ARC/validation/audit_satellite_time_coverage.py`)
