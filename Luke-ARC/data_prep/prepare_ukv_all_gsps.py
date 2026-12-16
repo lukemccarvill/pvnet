@@ -36,6 +36,10 @@ PATCH_SIZE = 32
 PATCH_HALF = PATCH_SIZE // 2
 CYCLE_HOURS = 3
 WHOLESALES = (1, 2)
+RETRY_INTERVAL_SECONDS = int(os.environ.get("UKV_RETRY_INTERVAL_SECONDS", "300"))
+MAX_RETRY_ATTEMPTS = int(os.environ.get("UKV_MAX_RETRY_ATTEMPTS", "217"))
+if RETRY_INTERVAL_SECONDS < 1 or MAX_RETRY_ATTEMPTS < 1:
+    raise ValueError("UKV retry interval and maximum attempts must both be positive")
 CHANNEL_SOURCE = {
     "t": "t", "dswrf": "sdswrf", "dlwrf": "sdlwrf", "hcc": "hcc",
     "mcc": "mcc", "lcc": "lcc", "sde": "sde", "r": "r", "vis": "vis",
@@ -82,20 +86,28 @@ def retry_delay(headers: dict[str, str], attempt: int) -> float:
     retry_after = headers.get("Retry-After")
     if retry_after:
         try:
-            return max(1.0, float(retry_after))
+            return max(float(RETRY_INTERVAL_SECONDS), float(retry_after))
         except ValueError:
             try:
                 retry_time = parsedate_to_datetime(retry_after)
                 if retry_time.tzinfo is None:
                     retry_time = retry_time.replace(tzinfo=timezone.utc)
-                return max(1.0, (retry_time - datetime.now(timezone.utc)).total_seconds())
+                return max(
+                    float(RETRY_INTERVAL_SECONDS),
+                    (retry_time - datetime.now(timezone.utc)).total_seconds(),
+                )
             except (TypeError, ValueError, OverflowError):
                 pass
-    return min(300.0, 15.0 * (2 ** (attempt - 1)))
+    return float(RETRY_INTERVAL_SECONDS)
 
 
-def download_file(url: str, destination: Path, token: str, max_attempts: int = 10) -> tuple[int, str]:
-    """Stream a GRIB to disk, resuming partial bytes and backing off on 429/5xx."""
+def download_file(
+    url: str,
+    destination: Path,
+    token: str,
+    max_attempts: int = MAX_RETRY_ATTEMPTS,
+) -> tuple[int, str]:
+    """Stream a GRIB to disk and retry transient errors for up to 18 hours by default."""
     partial = destination.with_suffix(destination.suffix + ".part")
     if destination.is_file() and destination.stat().st_size:
         return destination.stat().st_size, "already present"
@@ -187,7 +199,7 @@ def download_file(url: str, destination: Path, token: str, max_attempts: int = 1
                 raise
             if attempt == max_attempts:
                 raise
-            delay = min(300.0, 15.0 * (2 ** (attempt - 1)))
+            delay = float(RETRY_INTERVAL_SECONDS)
             print(f"Request failed for {destination.name}: {error}; retry in {delay:.0f}s.", flush=True)
             time.sleep(delay)
     raise RuntimeError(f"Failed to download {destination.name} after {max_attempts} attempts.")
@@ -231,6 +243,12 @@ def main() -> None:
     token = os.environ.get("CEDA_TOKEN", "").strip()
     if not token:
         raise RuntimeError("CEDA_TOKEN was not passed to this batch job. See Luke-ARC/README.md.")
+    print(
+        f"CEDA transient-error retry policy: {RETRY_INTERVAL_SECONDS}s minimum interval, "
+        f"{MAX_RETRY_ATTEMPTS} attempts (~{(MAX_RETRY_ATTEMPTS - 1) * RETRY_INTERVAL_SECONDS / 3600:.1f}h); "
+        "longer Retry-After headers are honored.",
+        flush=True,
+    )
 
     data_root = Path(data_root_text).expanduser()
     diagnostic_dir = data_root / "public_bucket_diagnostic"
@@ -643,6 +661,8 @@ def main() -> None:
         "wholesale_files_per_cycle": list(WHOLESALES),
         "stored_variables": list(CHANNEL_SOURCE),
         "model_selected_variables": list(ukv_cfg["channels"]),
+        "download_retry_interval_seconds": RETRY_INTERVAL_SECONDS,
+        "download_max_attempts": MAX_RETRY_ATTEMPTS,
         "history_minutes": history_minutes,
         "forecast_minutes": forecast_minutes,
         "sampler_store": str(zarr_path),

@@ -1,0 +1,79 @@
+(
+set -euo pipefail
+
+cd "$HOME/src/PVNet"
+export PVNET_DATA_ROOT="/data/engs-battery-health/mans5211/pvnet"
+export PVNET_VENV="$PVNET_DATA_ROOT/venvs/pvnet-smoke"
+
+# Retry CEDA HTTP 429/5xx responses every five minutes, for up to about 18 hours
+# per failing file. CEDA Retry-After headers are still respected if they request
+# a longer wait. The 24-hour Slurm walltime can end a job before this limit.
+export UKV_RETRY_INTERVAL_SECONDS=300
+export UKV_MAX_RETRY_ATTEMPTS=217
+
+months=(
+  2020-01 2020-02 2020-03 2020-04 2020-05
+  2020-09 2020-10 2020-11 2020-12
+  2021-01 2021-02 2021-03 2021-04 2021-05 2021-06
+  2021-07 2021-08 2021-09 2021-10 2021-11 2021-12
+)
+
+# Stop if another all-GSP UKV job or chain is already queued or running.
+active_jobs=$(squeue -u "$USER" -h -o '%j')
+if printf '%s\n' "$active_jobs" | grep -Fxq 'pvnet-ukv-all-gsp'; then
+  echo "An all-GSP UKV job is already queued or running; stopping before submission." >&2
+  exit 2
+fi
+
+# Preflight every output path before submitting any jobs.
+# Completed months are skipped below; unfinished months are resubmitted, and
+# per-cycle crop checkpoints plus partial GRIB downloads are reused.
+for month in "${months[@]}"; do
+  start="${month}-01T00:00:00Z"
+  end=$(date -u -d "${month}-01 + 1 month" '+%Y-%m-%dT00:00:00Z')
+  start_tag=$(date -u -d "$start" '+%Y%m%dT%H%MZ')
+  end_tag=$(date -u -d "$end" '+%Y%m%dT%H%MZ')
+  period_dir="$PVNET_DATA_ROOT/scaleup_2020_2021_ukv_all_gsps/${start_tag}_${end_tag}"
+  store="$period_dir/ukv_all_gsps_32px_h120_f480_sampler.zarr"
+  manifest="$period_dir/run_manifest.json"
+
+  if [[ -e "$store" && ( ! -s "$manifest" || ! -s "$store/.zmetadata" ) ]]; then
+    echo "Existing store needs inspection; no jobs submitted: $store" >&2
+    exit 2
+  fi
+done
+
+read -r -s -p "CEDA bearer token: " CEDA_TOKEN
+printf '\n'
+export CEDA_TOKEN
+
+previous_job=""
+for month in "${months[@]}"; do
+  start="${month}-01T00:00:00Z"
+  end=$(date -u -d "${month}-01 + 1 month" '+%Y-%m-%dT00:00:00Z')
+  start_tag=$(date -u -d "$start" '+%Y%m%dT%H%MZ')
+  end_tag=$(date -u -d "$end" '+%Y%m%dT%H%MZ')
+  period_dir="$PVNET_DATA_ROOT/scaleup_2020_2021_ukv_all_gsps/${start_tag}_${end_tag}"
+  store="$period_dir/ukv_all_gsps_32px_h120_f480_sampler.zarr"
+  manifest="$period_dir/run_manifest.json"
+
+  if [[ -s "$manifest" && -s "$store/.zmetadata" ]]; then
+    echo "Already complete; skipping $month"
+    continue
+  fi
+
+  dependency_args=()
+  if [[ -n "$previous_job" ]]; then
+    dependency_args=(--dependency="afterok:${previous_job}")
+  fi
+
+  submission=$(sbatch --parsable "${dependency_args[@]}" \
+    --export="ALL,UKV_START_UTC=${start},UKV_END_UTC=${end}" \
+    Luke-ARC/data_prep/prepare_ukv_all_gsps.sbatch)
+  previous_job="${submission%%;*}"
+  printf '%s  job %s  %s to %s\n' "$month" "$previous_job" "$start" "$end"
+done
+
+unset CEDA_TOKEN
+echo "Submission chain complete. Last job ID: $previous_job"
+)
