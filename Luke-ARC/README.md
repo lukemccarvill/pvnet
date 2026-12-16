@@ -45,7 +45,7 @@ ARC, not in this Git repository.
    UV_PROJECT_ENVIRONMENT="$PVNET_VENV" uv sync --locked --no-default-groups --group arc-smoke
    ```
 
-   `uv.lock` pins the repository dependency set. The `arc-smoke` group adds `cfgrib`, `eccodes`, `gcsfs`, `ocf-blosc2`, and `ipykernel`, at versions exercised by the current local smoke test. The GPU preflight below will tell us whether the locked PyTorch build works with ARC's driver and GPU; if it does not, adjust the environment based on the error and ARC's supported software rather than guessing a CUDA build now.
+   `uv.lock` pins the repository dependency set. Project dependencies include `pyarrow` for compact MIDAS feature tables. The `arc-smoke` group adds `cfgrib`, `eccodes`, `gcsfs`, `ocf-blosc2`, and `ipykernel`, at versions exercised by the current local smoke test. The GPU preflight below will tell us whether the locked PyTorch build works with ARC's driver and GPU; if it does not, adjust the environment based on the error and ARC's supported software rather than guessing a CUDA build now.
 
    If using ARC's Jupyter application, register this environment as a notebook kernel:
 

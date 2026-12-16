@@ -15,6 +15,7 @@ dependencies = [
     "ocf-data-sampler>=1.0.19",
     "numpy",
     "pandas",
+    "pyarrow",
     "matplotlib",
     "xarray",
     "h5netcdf",
