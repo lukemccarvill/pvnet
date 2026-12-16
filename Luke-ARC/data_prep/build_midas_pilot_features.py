@@ -100,7 +100,6 @@ def main() -> None:
     max_age = pd.Timedelta(hours=args.max_age_hours)
     release_latency = pd.Timedelta(minutes=args.release_latency_minutes)
     rows = []
-    meta = station_meta.set_index("station_id")
     for gsp in gsp_table.itertuples(index=False):
         gid = int(gsp.gsp_id)
         lat0, lon0 = float(gsp.latitude), float(gsp.longitude)
@@ -141,8 +140,7 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     feature_table.to_parquet(args.output_dir / "midas_station_features.parquet", index=False)
     summary = (feature_table.groupby(["split", "gsp_id", "t0_utc"], as_index=False)
-               .agg(valid_stations=("valid", "sum"), nearest_km=("distance_km", "min"),
-                    nearest_valid_km=("distance_km", lambda x: np.nan)))
+               .agg(valid_stations=("valid", "sum"), nearest_candidate_km=("distance_km", "min")))
     valid_dist = feature_table[feature_table.valid].groupby(["split", "gsp_id", "t0_utc"]).distance_km.min()
     summary["nearest_valid_km"] = [valid_dist.get((r.split, r.gsp_id, r.t0_utc), np.nan)
                                    for r in summary.itertuples(index=False)]
