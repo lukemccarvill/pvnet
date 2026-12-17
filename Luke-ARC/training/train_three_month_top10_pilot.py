@@ -113,8 +113,12 @@ class ExactOriginDataset(Dataset):
         if midas_features_path is not None:
             frame = pd.read_parquet(midas_features_path)
             frame["gsp_id"] = pd.to_numeric(frame.gsp_id, errors="raise").astype(int)
-            frame["t0_ns"] = (
-                pd.to_datetime(frame.t0_utc, utc=True).dt.tz_localize(None).astype("int64")
+            # Do not cast pandas' datetime array directly to int64 here: recent
+            # pandas versions may store it at microsecond resolution, while
+            # Timestamp.value is always nanoseconds. Normalize every key via
+            # Timestamp.value so the Parquet and frozen-origin keys agree.
+            frame["t0_ns"] = pd.to_datetime(frame.t0_utc, utc=True).map(
+                lambda value: int(value.value)
             )
             frame["valid"] = frame.valid.astype(bool)
             required = {
